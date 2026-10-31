@@ -1,0 +1,11 @@
+feature,psi,severity,test_stat,p_value,test_type
+NumberOfTime30-59DaysPastDueNotWorse,0.534858,alert,0.330368,0.0,KS
+DebtRatio,0.50789,alert,0.278317,0.0,KS
+age,0.292548,alert,0.196441,0.0,KS
+MonthlyIncome,0.17888,warning,0.183909,0.0,KS
+NumberOfOpenCreditLinesAndLoans,0.000709,stable,0.007975,0.188306,KS
+RevolvingUtilizationOfUnsecuredLines,0.000587,stable,0.009781,0.057346,KS
+NumberOfDependents,2.3e-05,stable,0.002858,0.998423,KS
+NumberRealEstateLoansOrLines,1.7e-05,stable,0.001714,1.0,KS
+NumberOfTimes90DaysLate,0.0,stable,0.370105,0.0,KS
+NumberOfTime60-89DaysPastDueNotWorse,0.0,stable,0.368584,0.0,KS

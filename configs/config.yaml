@@ -1,0 +1,162 @@
+project:
+  name: "loan-default-prediction"
+  version: "1.0.0"
+  description: "Production-grade ML pipeline for loan default prediction with SHAP explainability and drift monitoring"
+  author: "Senior ML Engineer"
+  environment: "production"
+
+reproducibility:
+  seed: 42
+  deterministic: true
+
+data:
+  raw_path: "data/raw/cs-training.csv"
+  interim_dir: "data/interim"
+  interim_path: "data/interim/cs_training.parquet"
+  processed_dir: "data/processed"
+  train_path: "data/processed/train.parquet"
+  val_path: "data/processed/val.parquet"
+  test_path: "data/processed/test.parquet"
+  full_features_path: "data/processed/features.parquet"
+  split_ratios:
+    train: 0.70
+    val: 0.15
+    test: 0.15
+  target_column: "SeriousDlqin2yrs"
+  id_column: "Unnamed: 0"
+
+data_cleaning:
+  min_age: 18
+  sentinel_columns:
+    - "NumberOfTime30-59DaysPastDueNotWorse"
+    - "NumberOfTimes90DaysLate"
+    - "NumberOfTime60-89DaysPastDueNotWorse"
+  sentinel_values: [96, 98]
+  outlier_columns:
+    - "RevolvingUtilizationOfUnsecuredLines"
+    - "DebtRatio"
+  outlier_quantile: 0.99
+  income_imputation_strategy: "median"
+  dependents_imputation_strategy: "median"
+
+features:
+  numerical_features:
+    - "RevolvingUtilizationOfUnsecuredLines"
+    - "age"
+    - "NumberOfTime30-59DaysPastDueNotWorse"
+    - "DebtRatio"
+    - "MonthlyIncome"
+    - "NumberOfOpenCreditLinesAndLoans"
+    - "NumberOfTimes90DaysLate"
+    - "NumberRealEstateLoansOrLines"
+    - "NumberOfTime60-89DaysPastDueNotWorse"
+    - "NumberOfDependents"
+  engineered_features:
+    - "TotalPastDue"
+    - "HasPastDue"
+    - "IncomePerDependent"
+    - "DebtToIncomeProxy"
+    - "HasMissingIncome"
+    - "SentinelFlag"
+  # Columns transformed with log1p to reduce right-skewness (after capping, before scaling)
+  log1p_columns:
+    - "MonthlyIncome"
+    - "DebtRatio"
+    - "NumberOfOpenCreditLinesAndLoans"
+    - "NumberRealEstateLoansOrLines"
+    - "NumberOfDependents"
+  pipeline_artifacts:
+    lr_preprocessor: "models/preprocessor_lr.joblib"
+    tree_preprocessor: "models/preprocessor_tree.joblib"
+
+models:
+  target_metric: "roc_auc"
+  auc_leakage_threshold: 0.90
+  auc_target_min: 0.85
+  artifacts_dir: "models"
+  selected_model: "xgboost"
+  
+  logistic_regression:
+    penalty: "l2"
+    C: 0.1
+    solver: "lbfgs"
+    max_iter: 1000
+    class_weight: "balanced"
+    random_state: 42
+    
+  random_forest:
+    n_estimators: 250
+    max_depth: 8
+    min_samples_split: 20
+    min_samples_leaf: 10
+    class_weight: "balanced_subsample"
+    random_state: 42
+    n_jobs: -1
+    
+  xgboost:
+    n_estimators: 300
+    max_depth: 5
+    learning_rate: 0.05
+    subsample: 0.8
+    colsample_bytree: 0.8
+    scale_pos_weight: 14.0  # approximate ratio of negatives to positives (93.3 / 6.7)
+    eval_metric: "auc"
+    random_state: 42
+    n_jobs: -1
+
+hyperparameter_tuning:
+  n_trials: 50
+  timeout_seconds: 1800
+  cv_folds: 5
+
+cost_evaluation:
+  # =========================================================================
+  # SIMULATION DISCLAIMER:
+  # GMSC ("Give Me Some Credit") contains no actual loan amount field.
+  # Exposure at Default (EAD) is SYNTHETIC, created as:
+  #   EAD = clip(MonthlyIncome * 3, 1_000, 50_000)
+  #   where MonthlyIncome missing values are filled with the training-set
+  #   median BEFORE the clip. Random seed 42 ensures reproducibility.
+  # All NPA figures, profit estimates, and cost curves are therefore
+  # ILLUSTRATIVE SIMULATIONS under the stated assumptions, not real
+  # portfolio projections.
+  # =========================================================================
+  ead_multiplier: 3                # EAD = MonthlyIncome * ead_multiplier
+  ead_min: 1000.0                  # Lower clip for EAD (USD)
+  ead_max: 50000.0                 # Upper clip for EAD (USD)
+  lgd: 0.6                         # Loss Given Default (fraction of EAD lost on default)
+  interest_margin: 0.12            # Annual interest margin on EAD for good (non-default) approved loans
+  min_approval_rate: 0.65          # Threshold sweep: accept cutoffs with approval_rate >= this
+  cutoff_sweep_lo: 0.01
+  cutoff_sweep_hi: 0.50
+  cutoff_sweep_steps: 100
+  lgd_sensitivity: [0.4, 0.6, 0.8]
+  target_npa_reduction_pct: 30.0
+  seed: 42                         # For any synthetic random draws (deterministic EAD)
+
+explainability:
+  shap_sample_size: 1000
+  reports_dir: "reports/figures"
+  top_n_features: 10
+
+monitoring:
+  reference_data_path: "data/processed/train.parquet"
+  drift_share_threshold: 0.20
+  p_value_threshold: 0.05
+  report_output_dir: "reports/drift"
+
+api:
+  host: "0.0.0.0"
+  port: 8000
+  workers: 1
+  model_path: "models/pipeline_calibrated_xgboost.joblib"
+  uncalibrated_model_path: "models/pipeline_xgb.joblib"
+  log_level: "info"
+  prediction_log_path: "logs/predictions.jsonl"
+  model_version: "1.0.0"
+  decision_threshold: 0.1535       # optimal cutoff from Phase 5 cost-sensitive back-test
+  review_threshold: 0.3000         # loans with PD in [0.1535, 0.30) routed to manual review
+  risk_bands:
+    low_upper: 0.05
+    medium_upper: 0.1535
+    high_upper: 0.3000

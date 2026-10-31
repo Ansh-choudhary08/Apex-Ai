@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Apex Underwrite AI — Enterprise Credit Risk Decision Portal</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            brand: {
+              50: '#eef2ff',
+              100: '#e0e7ff',
+              500: '#6366f1',
+              600: '#4f46e5',
+              700: '#4338ca',
+              900: '#312e81',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* Custom subtle slider styling */
+    input[type=range] {
+      accent-color: #4f46e5;
+    }
+    .custom-scroll::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background-color: #cbd5e1;
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased selection:bg-indigo-500 selection:text-white">
+
+  <!-- Top Navigation Header -->
+  <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-50">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      <div class="flex items-center space-x-3">
+        <div class="h-9 w-9 rounded-xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-cyan-400 flex items-center justify-center shadow-lg shadow-indigo-500/20">
+          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center space-x-2">
+            <span class="font-bold text-lg text-white tracking-tight">Apex Underwrite AI</span>
+            <span class="px-2 py-0.5 text-[11px] font-semibold bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 rounded-full">Production v1.0.0</span>
+          </div>
+          <p class="text-xs text-slate-400 hidden sm:block">XGBoost + Isotonic Calibrated Real-time Credit Scoring Engine</p>
+        </div>
+      </div>
+
+      <div class="flex items-center space-x-3 text-xs">
+        <div class="hidden md:flex items-center space-x-2 px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span class="font-medium">Model Serving: Ready (&lt; 25ms)</span>
+        </div>
+        <a href="/docs" target="_blank" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition flex items-center space-x-1 font-medium">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"/></svg>
+          <span>Swagger Docs</span>
+        </a>
+        <a href="/model-info" target="_blank" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition flex items-center space-x-1 font-medium">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+          <span>Model Metadata</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+    <!-- Applicant Preset Showcase Bar -->
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+        <div class="flex items-center space-x-2">
+          <svg class="w-4 h-4 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+          </svg>
+          <span class="text-sm font-semibold text-slate-200">1-Click Underwriting Presets (Demo Scenarios):</span>
+        </div>
+        <span class="text-xs text-slate-400">Click any scenario to test instant evaluation & SHAP reason codes</span>
+      </div>
+
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <!-- Preset 1: Prime -->
+        <button onclick="applyPreset('prime')" class="group text-left p-3 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 hover:border-emerald-500/50 transition">
+          <div class="flex items-center justify-between mb-1">
+            <span class="text-xs font-bold text-emerald-400 flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full bg-emerald-400"></span> Prime Borrower
+            </span>
+            <span class="text-[10px] text-slate-400 font-mono">Approve</span>
+          </div>
+          <p class="text-xs text-slate-300">Age 48 &bull; 8% Util &bull; $8.5k/mo</p>
+          <p class="text-[11px] text-slate-500 mt-0.5">Clean history, 0 delinquencies</p>
+        </button>
+
+        <!-- Preset 2: Borderline -->
+        <button onclick="applyPreset('borderline')" class="group text-left p-3 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 hover:border-amber-500/50 transition">
+          <div class="flex items-center justify-between mb-1">
+            <span class="text-xs font-bold text-amber-400 flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full bg-amber-400"></span> Near-Prime
+            </span>
+            <span class="text-[10px] text-slate-400 font-mono">Review</span>
+          </div>
+          <p class="text-xs text-slate-300">Age 35 &bull; 48% Util &bull; $4.2k/mo</p>
+          <p class="text-[11px] text-slate-500 mt-0.5">1x 30-day late, borderline PD</p>
+        </button>
+
+        <!-- Preset 3: Subprime / Distressed -->
+        <button onclick="applyPreset('subprime')" class="group text-left p-3 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 hover:border-rose-500/50 transition">
+          <div class="flex items-center justify-between mb-1">
+            <span class="text-xs font-bold text-rose-400 flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full bg-rose-400"></span> Subprime / Distressed
+            </span>
+            <span class="text-[10px] text-slate-400 font-mono">Reject</span>
+          </div>
+          <p class="text-xs text-slate-300">Age 25 &bull; 98% Util &bull; $2.5k/mo</p>
+          <p class="text-[11px] text-slate-500 mt-0.5">Multiple 90+ days delinquencies</p>
+        </button>
+
+        <!-- Preset 4: Thin File -->
+        <button onclick="applyPreset('thin')" class="group text-left p-3 rounded-xl bg-slate-800/60 hover:bg-slate-800 border border-slate-700/60 hover:border-indigo-500/50 transition">
+          <div class="flex items-center justify-between mb-1">
+            <span class="text-xs font-bold text-indigo-400 flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full bg-indigo-400"></span> Thin Credit File
+            </span>
+            <span class="text-[10px] text-slate-400 font-mono">Borderline</span>
+          </div>
+          <p class="text-xs text-slate-300">Age 21 &bull; 15% Util &bull; $1.8k/mo</p>
+          <p class="text-[11px] text-slate-500 mt-0.5">1 credit facility, limited history</p>
+        </button>
+      </div>
+    </div>
+
+    <!-- 2-Column Workstation Layout -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+      <!-- LEFT COLUMN: Application Parameters Form (7 cols) -->
+      <div class="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-6">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-4">
+          <div>
+            <h2 class="text-base font-semibold text-white">Loan Applicant Profile</h2>
+            <p class="text-xs text-slate-400">Underwriting parameters for calibrated scoring & adverse action analysis</p>
+          </div>
+          <button onclick="resetDefaults()" class="text-xs text-slate-400 hover:text-white transition flex items-center gap-1">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+            Reset
+          </button>
+        </div>
+
+        <form id="scoringForm" onsubmit="event.preventDefault(); scoreApplication();" class="space-y-5">
+
+          <!-- Section 1: Financial & Leverage -->
+          <div>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-indigo-400 mb-3 flex items-center gap-1.5">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+              Financial & Leverage Metrics
+            </h3>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <!-- Revolving Utilization -->
+              <div class="bg-slate-950/50 p-3.5 rounded-xl border border-slate-800">
+                <div class="flex justify-between items-center mb-1">
+                  <label class="text-xs font-medium text-slate-300">Revolving Utilization</label>
+                  <span id="val_RevolvingUtilizationOfUnsecuredLines" class="text-xs font-mono font-semibold text-indigo-400">8.0%</span>
+                </div>
+                <input type="range" id="slider_RevolvingUtilizationOfUnsecuredLines" min="0" max="1.5" step="0.01" value="0.08"
+                  oninput="updateValue('RevolvingUtilizationOfUnsecuredLines', this.value, true)"
+                  class="w-full h-1.5 bg-slate-800 rounded-lg cursor-pointer">
+                <p class="text-[10px] text-slate-500 mt-1">Total balance on credit cards / credit limits</p>
+              </div>
+
+              <!-- Debt Ratio -->
+              <div class="bg-slate-950/50 p-3.5 rounded-xl border border-slate-800">
+                <div class="flex justify-between items-center mb-1">
+                  <label class="text-xs font-medium text-slate-300">Debt Ratio</label>
+                  <span id="val_DebtRatio" class="text-xs font-mono font-semibold text-indigo-400">0.22</span>
+                </div>
+                <input type="range" id="slider_DebtRatio" min="0" max="2.0" step="0.01" value="0.22"
+                  oninput="updateValue('DebtRatio', this.value)"
+                  class="w-full h-1.5 bg-slate-800 rounded-lg cursor-pointer">
+                <p class="text-[10px] text-slate-500 mt-1">Monthly debt + alimony / monthly gross income</p>
+              </div>
+
+              <!-- Monthly Income -->
+              <div class="bg-slate-950/50 p-3.5 rounded-xl border border-slate-800">
+                <div class="flex justify-between items-center mb-1">
+                  <label class="text-xs font-medium text-slate-300">Monthly Income ($)</label>
+                  <span id="val_MonthlyIncome" class="text-xs font-mono font-semibold text-indigo-400">$8,500</span>
+                </div>
+                <input type="range" id="slider_MonthlyIncome" min="500" max="25000" step="250" value="8500"
+                  oninput="updateCurrency('MonthlyIncome', this.value)"
+                  class="w-full h-1.5 bg-slate-800 rounded-lg cursor-pointer">
+                <p class="text-[10px] text-slate-500 mt-1">Verified gross monthly income</p>
+              </div>
+
+              <!-- Age -->
+              <div class="bg-slate-950/50 p-3.5 rounded-xl border border-slate-800">
+                <div class="flex justify-between items-center mb-1">
+                  <label class="text-xs font-medium text-slate-300">Borrower Age</label>
+                  <span id="val_age" class="text-xs font-mono font-semibold text-indigo-400">48 yrs</span>
+                </div>
+                <input type="range" id="slider_age" min="18" max="85" step="1" value="48"
+                  oninput="updateValue('age', this.value, false, ' yrs')"
+                  class="w-full h-1.5 bg-slate-800 rounded-lg cursor-pointer">
+                <p class="text-[10px] text-slate-500 mt-1">Age in years (&ge; 18)</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Section 2: Credit Facilities & Dependents -->
+          <div>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-indigo-400 mb-3 flex items-center gap-1.5">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg>
+              Credit Lines & Dependents
+            </h3>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <!-- Open Credit Lines -->
+              <div class="bg-slate-950/50 p-3.5 rounded-xl border border-slate-800">
+                <div class="flex justify-between items-center mb-1">
+                  <label class="text-xs font-medium text-slate-300">Open Credit Lines</label>
+                  <span id="val_NumberOfOpenCreditLinesAndLoans" class="text-xs font-mono font-semibold text-indigo-400">8</span>
+                </div>
+                <input type="range" id="slider_NumberOfOpenCreditLinesAndLoans" min="0" max="30" step="1" value="8"
+                  oninput="updateValue('NumberOfOpenCreditLinesAndLoans', this.value)"
+                  class="w-full h-1.5 bg-slate-800 rounded-lg cursor-pointer">
+              </div>
+
+              <!-- Real Estate Loans -->
+              <div class="bg-slate-950/50 p-3.5 rounded-xl border border-slate-800">
+                <div class="flex justify-between items-center mb-1">
+                  <label class="text-xs font-medium text-slate-300">Real Estate Loans</label>
+                  <span id="val_NumberRealEstateLoansOrLines" class="text-xs font-mono font-semibold text-indigo-400">1</span>
+                </div>
+                <input type="range" id="slider_NumberRealEstateLoansOrLines" min="0" max="10" step="1" value="1"
+                  oninput="updateValue('NumberRealEstateLoansOrLines', this.value)"
+                  class="w-full h-1.5 bg-slate-800 rounded-lg cursor-pointer">
+              </div>
+
+              <!-- Number of Dependents -->
+              <div class="bg-slate-950/50 p-3.5 rounded-xl border border-slate-800">
+                <div class="flex justify-between items-center mb-1">
+                  <label class="text-xs font-medium text-slate-300">Dependents</label>
+                  <span id="val_NumberOfDependents" class="text-xs font-mono font-semibold text-indigo-400">1</span>
+                </div>
+                <input type="range" id="slider_NumberOfDependents" min="0" max="6" step="1" value="1"
+                  oninput="updateValue('NumberOfDependents', this.value)"
+                  class="w-full h-1.5 bg-slate-800 rounded-lg cursor-pointer">
+              </div>
+            </div>
+          </div>
+
+          <!-- Section 3: Past Delinquencies -->
+          <div>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-rose-400 mb-3 flex items-center gap-1.5">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+              Delinquency History (Past 2 Years)
+            </h3>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <!-- 30-59 Days Past Due -->
+              <div class="bg-slate-950/50 p-3.5 rounded-xl border border-slate-800">
+                <div class="flex justify-between items-center mb-1">
+                  <label class="text-xs font-medium text-slate-300">30-59 Days Late</label>
+                  <span id="val_NumberOfTime30-59DaysPastDueNotWorse" class="text-xs font-mono font-semibold text-rose-400">0</span>
+                </div>
+                <input type="range" id="slider_NumberOfTime30-59DaysPastDueNotWorse" min="0" max="8" step="1" value="0"
+                  oninput="updateValue('NumberOfTime30-59DaysPastDueNotWorse', this.value)"
+                  class="w-full h-1.5 bg-slate-800 rounded-lg cursor-pointer">
+              </div>
+
+              <!-- 60-89 Days Past Due -->
+              <div class="bg-slate-950/50 p-3.5 rounded-xl border border-slate-800">
+                <div class="flex justify-between items-center mb-1">
+                  <label class="text-xs font-medium text-slate-300">60-89 Days Late</label>
+                  <span id="val_NumberOfTime60-89DaysPastDueNotWorse" class="text-xs font-mono font-semibold text-rose-400">0</span>
+                </div>
+                <input type="range" id="slider_NumberOfTime60-89DaysPastDueNotWorse" min="0" max="8" step="1" value="0"
+                  oninput="updateValue('NumberOfTime60-89DaysPastDueNotWorse', this.value)"
+                  class="w-full h-1.5 bg-slate-800 rounded-lg cursor-pointer">
+              </div>
+
+              <!-- 90+ Days Late -->
+              <div class="bg-slate-950/50 p-3.5 rounded-xl border border-slate-800">
+                <div class="flex justify-between items-center mb-1">
+                  <label class="text-xs font-medium text-slate-300">90+ Days Late</label>
+                  <span id="val_NumberOfTimes90DaysLate" class="text-xs font-mono font-semibold text-rose-400">0</span>
+                </div>
+                <input type="range" id="slider_NumberOfTimes90DaysLate" min="0" max="8" step="1" value="0"
+                  oninput="updateValue('NumberOfTimes90DaysLate', this.value)"
+                  class="w-full h-1.5 bg-slate-800 rounded-lg cursor-pointer">
+              </div>
+            </div>
+          </div>
+
+          <!-- Bottom Action Bar -->
+          <div class="pt-2 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-slate-800">
+            <label class="flex items-center space-x-2 cursor-pointer text-xs text-slate-300 select-none">
+              <input type="checkbox" id="explainToggle" checked class="w-4 h-4 rounded text-indigo-600 bg-slate-800 border-slate-700 focus:ring-indigo-500">
+              <span>Enable SHAP Reason Codes (Adverse Action)</span>
+            </label>
+
+            <button type="submit" id="submitBtn" class="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white font-semibold text-sm shadow-lg shadow-indigo-500/25 transition flex items-center justify-center space-x-2">
+              <svg id="btnSpinner" class="hidden animate-spin w-4 h-4 text-white" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
+              </svg>
+              <span>Score Application</span>
+              <span class="text-xs opacity-75 font-mono ml-1">(Ctrl+Enter)</span>
+            </button>
+          </div>
+
+        </form>
+      </div>
+
+      <!-- RIGHT COLUMN: Real-Time Underwriting Decision & Risk Analytics (5 cols) -->
+      <div class="lg:col-span-5 space-y-6">
+
+        <!-- Main Decision Card -->
+        <div id="decisionCard" class="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl transition-all">
+          <div class="flex items-center justify-between mb-4">
+            <span class="text-xs uppercase font-bold tracking-wider text-slate-400">Automated Underwriting Decision</span>
+            <span id="latencyBadge" class="text-[11px] font-mono text-slate-400 bg-slate-800 px-2 py-0.5 rounded">-- ms</span>
+          </div>
+
+          <!-- Dynamic Decision Banner -->
+          <div id="decisionBanner" class="p-4 rounded-xl flex items-center space-x-4 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
+            <div id="decisionIcon" class="w-12 h-12 rounded-xl bg-emerald-500/20 flex items-center justify-center shrink-0">
+              <svg class="w-7 h-7 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>
+            </div>
+            <div>
+              <div class="flex items-center space-x-2">
+                <span id="decisionText" class="text-2xl font-extrabold tracking-tight uppercase">APPROVED</span>
+                <span id="riskBandBadge" class="text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">LOW RISK</span>
+              </div>
+              <p id="decisionSubtext" class="text-xs text-slate-300 mt-0.5">Borrower default probability well below risk tolerance threshold.</p>
+            </div>
+          </div>
+
+          <!-- Risk Score & Probability Gauge -->
+          <div class="mt-6 space-y-2">
+            <div class="flex justify-between items-baseline">
+              <div>
+                <span class="text-xs text-slate-400 font-medium">Calibrated Default Probability (PD)</span>
+                <p class="text-[11px] text-slate-500">Isotonic calibrated probability of 90-day delinquency</p>
+              </div>
+              <span id="pdDisplay" class="text-3xl font-extrabold font-mono text-emerald-400 tracking-tight">1.24%</span>
+            </div>
+
+            <!-- Gauge Progress Bar -->
+            <div class="relative w-full h-3 bg-slate-800 rounded-full overflow-hidden">
+              <div id="pdProgressBar" class="h-full bg-emerald-500 transition-all duration-500" style="width: 1.24%;"></div>
+            </div>
+
+            <!-- Cutoff markers line -->
+            <div class="flex justify-between text-[10px] text-slate-500 font-mono pt-1">
+              <span>0%</span>
+              <span class="text-indigo-400 font-semibold">&tau;* = 15.35% (Optimal Cutoff)</span>
+              <span>Review (35%)</span>
+              <span>100%</span>
+            </div>
+          </div>
+
+          <!-- Key Financial Risk Attributes Grid -->
+          <div class="mt-6 grid grid-cols-2 gap-3 pt-4 border-t border-slate-800">
+            <div class="bg-slate-950/60 p-3 rounded-xl border border-slate-800/80">
+              <span class="text-[11px] text-slate-400">Synthetic Exposure (EAD)</span>
+              <p id="eadDisplay" class="text-sm font-semibold font-mono text-slate-200 mt-0.5">$25,500</p>
+              <span class="text-[10px] text-slate-500">Capped 3x monthly income</span>
+            </div>
+            <div class="bg-slate-950/60 p-3 rounded-xl border border-slate-800/80">
+              <span class="text-[11px] text-slate-400">Decision Policy</span>
+              <p class="text-sm font-semibold text-slate-200 mt-0.5">&tau;* Cutoff Maximizer</p>
+              <span class="text-[10px] text-emerald-400">53.5% NPA Reduction</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Adverse Action Disclosures (SHAP Reason Codes) -->
+        <div id="reasonsCard" class="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
+          <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div class="flex items-center space-x-2">
+              <svg class="w-4 h-4 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
+              <h3 class="text-sm font-semibold text-white">Regulatory Adverse Action Reasons (SHAP)</h3>
+            </div>
+            <span class="text-[10px] font-mono bg-indigo-500/10 text-indigo-400 px-2 py-0.5 rounded border border-indigo-500/20">FCRA / ECOA</span>
+          </div>
+
+          <div id="reasonsList" class="space-y-3">
+            <p class="text-xs text-slate-400 italic">No adverse action codes needed. Borrower meets high credit quality standards.</p>
+          </div>
+        </div>
+
+        <!-- Raw API Payload & Audit Accordion -->
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+          <button onclick="toggleAudit()" class="w-full p-4 text-left flex items-center justify-between hover:bg-slate-800/50 transition">
+            <div class="flex items-center space-x-2">
+              <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"/></svg>
+              <span class="text-xs font-semibold text-slate-300">Live API Request & Response Audit</span>
+            </div>
+            <svg id="auditChevron" class="w-4 h-4 text-slate-400 transition transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+          </button>
+          <div id="auditContent" class="hidden p-4 pt-0 border-t border-slate-800 space-y-3">
+            <div class="flex items-center justify-between text-[11px] text-slate-400 font-mono">
+              <span>Correlation ID: <span id="auditRequestId" class="text-slate-200">--</span></span>
+              <span>Logged to <span class="text-indigo-400">logs/predictions.jsonl</span></span>
+            </div>
+            <pre id="auditJson" class="text-[11px] font-mono bg-slate-950 p-3 rounded-lg overflow-x-auto text-slate-300 max-h-48 custom-scroll border border-slate-800">{}</pre>
+          </div>
+        </div>
+
+      </div>
+
+    </div>
+
+  </main>
+
+  <!-- Frontend Logic -->
+  <script>
+    // Presets definitions
+    const PRESETS = {
+      prime: {
+        RevolvingUtilizationOfUnsecuredLines: 0.08,
+        age: 48,
+        "NumberOfTime30-59DaysPastDueNotWorse": 0,
+        DebtRatio: 0.22,
+        MonthlyIncome: 8500.0,
+        NumberOfOpenCreditLinesAndLoans: 8,
+        NumberOfTimes90DaysLate: 0,
+        NumberRealEstateLoansOrLines: 1,
+        "NumberOfTime60-89DaysPastDueNotWorse": 0,
+        NumberOfDependents: 1
+      },
+      borderline: {
+        RevolvingUtilizationOfUnsecuredLines: 0.48,
+        age: 35,
+        "NumberOfTime30-59DaysPastDueNotWorse": 1,
+        DebtRatio: 0.45,
+        MonthlyIncome: 4200.0,
+        NumberOfOpenCreditLinesAndLoans: 6,
+        NumberOfTimes90DaysLate: 0,
+        NumberRealEstateLoansOrLines: 1,
+        "NumberOfTime60-89DaysPastDueNotWorse": 0,
+        NumberOfDependents: 2
+      },
+      subprime: {
+        RevolvingUtilizationOfUnsecuredLines: 0.98,
+        age: 25,
+        "NumberOfTime30-59DaysPastDueNotWorse": 2,
+        DebtRatio: 0.75,
+        MonthlyIncome: 2500.0,
+        NumberOfOpenCreditLinesAndLoans: 4,
+        NumberOfTimes90DaysLate: 3,
+        NumberRealEstateLoansOrLines: 0,
+        "NumberOfTime60-89DaysPastDueNotWorse": 1,
+        NumberOfDependents: 3
+      },
+      thin: {
+        RevolvingUtilizationOfUnsecuredLines: 0.15,
+        age: 21,
+        "NumberOfTime30-59DaysPastDueNotWorse": 0,
+        DebtRatio: 0.18,
+        MonthlyIncome: 1800.0,
+        NumberOfOpenCreditLinesAndLoans: 1,
+        NumberOfTimes90DaysLate: 0,
+        NumberRealEstateLoansOrLines: 0,
+        "NumberOfTime60-89DaysPastDueNotWorse": 0,
+        NumberOfDependents: 0
+      }
+    };
+
+    function updateValue(fieldId, val, isPercent = false, suffix = '') {
+      const displayElem = document.getElementById('val_' + fieldId);
+      if (displayElem) {
+        if (isPercent) {
+          displayElem.innerText = (parseFloat(val) * 100).toFixed(1) + '%';
+        } else {
+          displayElem.innerText = val + suffix;
+        }
+      }
+    }
+
+    function updateCurrency(fieldId, val) {
+      const displayElem = document.getElementById('val_' + fieldId);
+      if (displayElem) {
+        displayElem.innerText = '$' + Number(val).toLocaleString();
+      }
+    }
+
+    function applyPreset(presetKey) {
+      const data = PRESETS[presetKey];
+      if (!data) return;
+
+      for (const [key, val] of Object.entries(data)) {
+        const slider = document.getElementById('slider_' + key);
+        if (slider) {
+          slider.value = val;
+          if (key === 'MonthlyIncome') {
+            updateCurrency(key, val);
+          } else if (key === 'RevolvingUtilizationOfUnsecuredLines') {
+            updateValue(key, val, true);
+          } else if (key === 'age') {
+            updateValue(key, val, false, ' yrs');
+          } else {
+            updateValue(key, val);
+          }
+        }
+      }
+      scoreApplication();
+    }
+
+    function resetDefaults() {
+      applyPreset('prime');
+    }
+
+    function getFormData() {
+      return {
+        RevolvingUtilizationOfUnsecuredLines: parseFloat(document.getElementById('slider_RevolvingUtilizationOfUnsecuredLines').value),
+        age: parseInt(document.getElementById('slider_age').value),
+        "NumberOfTime30-59DaysPastDueNotWorse": parseInt(document.getElementById('slider_NumberOfTime30-59DaysPastDueNotWorse').value),
+        DebtRatio: parseFloat(document.getElementById('slider_DebtRatio').value),
+        MonthlyIncome: parseFloat(document.getElementById('slider_MonthlyIncome').value),
+        NumberOfOpenCreditLinesAndLoans: parseInt(document.getElementById('slider_NumberOfOpenCreditLinesAndLoans').value),
+        NumberOfTimes90DaysLate: parseInt(document.getElementById('slider_NumberOfTimes90DaysLate').value),
+        NumberRealEstateLoansOrLines: parseInt(document.getElementById('slider_NumberRealEstateLoansOrLines').value),
+        "NumberOfTime60-89DaysPastDueNotWorse": parseInt(document.getElementById('slider_NumberOfTime60-89DaysPastDueNotWorse').value),
+        NumberOfDependents: parseInt(document.getElementById('slider_NumberOfDependents').value)
+      };
+    }
+
+    async function scoreApplication() {
+      const submitBtn = document.getElementById('submitBtn');
+      const spinner = document.getElementById('btnSpinner');
+      const explain = document.getElementById('explainToggle').checked;
+
+      submitBtn.disabled = true;
+      spinner.classList.remove('hidden');
+
+      const payload = getFormData();
+      const startTime = performance.now();
+
+      try {
+        const res = await fetch(`/predict?explain=${explain}&top_k=3`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+
+        const elapsed = Math.round(performance.now() - startTime);
+        document.getElementById('latencyBadge').innerText = `${elapsed} ms`;
+
+        if (!res.ok) {
+          const err = await res.json();
+          alert('Error: ' + (err.message || 'Scoring request failed'));
+          return;
+        }
+
+        const data = await res.json();
+        renderDecision(data, payload);
+      } catch (err) {
+        console.error(err);
+        alert('Network or server error connecting to /predict endpoint.');
+      } finally {
+        submitBtn.disabled = false;
+        spinner.classList.add('hidden');
+      }
+    }
+
+    function renderDecision(result, inputPayload) {
+      const pdPct = (result.pd * 100).toFixed(2);
+      document.getElementById('pdDisplay').innerText = `${pdPct}%`;
+
+      const progressBar = document.getElementById('pdProgressBar');
+      progressBar.style.width = `${Math.min(100, Math.max(1, result.pd * 100))}%`;
+
+      const banner = document.getElementById('decisionBanner');
+      const icon = document.getElementById('decisionIcon');
+      const text = document.getElementById('decisionText');
+      const badge = document.getElementById('riskBandBadge');
+      const subtext = document.getElementById('decisionSubtext');
+
+      badge.innerText = `${result.risk_band} RISK`;
+
+      // Synthetic EAD estimate = min(max(income * 3, 1000), 50000)
+      const ead = Math.min(Math.max(inputPayload.MonthlyIncome * 3, 1000), 50000);
+      document.getElementById('eadDisplay').innerText = `$${ead.toLocaleString()}`;
+
+      if (result.decision === 'approve') {
+        banner.className = 'p-4 rounded-xl flex items-center space-x-4 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400';
+        icon.className = 'w-12 h-12 rounded-xl bg-emerald-500/20 flex items-center justify-center shrink-0 text-emerald-400';
+        icon.innerHTML = '<svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>';
+        text.innerText = 'APPROVED';
+        text.className = 'text-2xl font-extrabold tracking-tight uppercase text-emerald-400';
+        badge.className = 'text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300';
+        subtext.innerText = 'Prime credit profile: Meets all criteria for automated immediate funding.';
+        progressBar.className = 'h-full bg-emerald-500 transition-all duration-500';
+      } else if (result.decision === 'review') {
+        banner.className = 'p-4 rounded-xl flex items-center space-x-4 bg-amber-500/10 border border-amber-500/30 text-amber-400';
+        icon.className = 'w-12 h-12 rounded-xl bg-amber-500/20 flex items-center justify-center shrink-0 text-amber-400';
+        icon.innerHTML = '<svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>';
+        text.innerText = 'MANUAL REVIEW';
+        text.className = 'text-2xl font-extrabold tracking-tight uppercase text-amber-400';
+        badge.className = 'text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300';
+        subtext.innerText = 'Near-prime boundary: Referred to credit committee / secondary documentation.';
+        progressBar.className = 'h-full bg-amber-500 transition-all duration-500';
+      } else {
+        banner.className = 'p-4 rounded-xl flex items-center space-x-4 bg-rose-500/10 border border-rose-500/30 text-rose-400';
+        icon.className = 'w-12 h-12 rounded-xl bg-rose-500/20 flex items-center justify-center shrink-0 text-rose-400';
+        icon.innerHTML = '<svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12"/></svg>';
+        text.innerText = 'REJECTED';
+        text.className = 'text-2xl font-extrabold tracking-tight uppercase text-rose-400';
+        badge.className = 'text-xs font-semibold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300';
+        subtext.innerText = 'Elevated delinquency risk exceeding acceptable risk bounds. Adverse notice generated.';
+        progressBar.className = 'h-full bg-rose-500 transition-all duration-500';
+      }
+
+      // Render SHAP Reason Codes
+      const reasonsList = document.getElementById('reasonsList');
+      if (result.reason_codes && result.reason_codes.length > 0) {
+        let html = '';
+        result.reason_codes.forEach((rc) => {
+          html += `
+            <div class="p-3 rounded-xl bg-slate-950/70 border border-slate-800 flex items-start justify-between gap-3">
+              <div class="flex items-start space-x-2.5">
+                <span class="w-5 h-5 rounded-full bg-slate-800 text-slate-300 text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5">#${rc.rank}</span>
+                <div>
+                  <p class="text-xs font-semibold text-slate-200">${rc.description}</p>
+                  <p class="text-[11px] font-mono text-slate-500 mt-0.5">Feature: <span class="text-indigo-400">${rc.feature}</span> &bull; Value: ${rc.feature_value !== null ? rc.feature_value : 'N/A'}</p>
+                </div>
+              </div>
+              <div class="text-right shrink-0">
+                <span class="text-[11px] font-mono text-rose-400 font-semibold">+${rc.shap_value.toFixed(3)}</span>
+                <p class="text-[9px] text-slate-500 uppercase">Risk Impact</p>
+              </div>
+            </div>
+          `;
+        });
+        reasonsList.innerHTML = html;
+      } else {
+        reasonsList.innerHTML = '<p class="text-xs text-slate-400 italic">No adverse action codes needed. Borrower meets high credit quality standards.</p>';
+      }
+
+      // Update Audit
+      document.getElementById('auditRequestId').innerText = result.request_id || 'N/A';
+      document.getElementById('auditJson').innerText = JSON.stringify(result, null, 2);
+    }
+
+    function toggleAudit() {
+      const content = document.getElementById('auditContent');
+      const chevron = document.getElementById('auditChevron');
+      content.classList.toggle('hidden');
+      chevron.classList.toggle('rotate-180');
+    }
+
+    // Hotkey: Ctrl+Enter or Cmd+Enter to score
+    document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        scoreApplication();
+      }
+    });
+
+    // Run Prime borrower on page load
+    window.addEventListener('DOMContentLoaded', () => {
+      scoreApplication();
+    });
+  </script>
+
+</body>
+</html>
+
