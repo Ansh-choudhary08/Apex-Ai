@@ -1,7 +1,6 @@
 """Production model prediction and explainability engine.
 
-Loads the calibrated pipeline and pre-computes the TreeExplainer ONCE at startup,
-guaranteeing sub-100ms response latencies during serving.
+Loads the calibrated pipeline and pre-computes the TreeExplainer once at startup.
 """
 
 from __future__ import annotations
@@ -9,15 +8,13 @@ from __future__ import annotations
 from pathlib import Path
 
 import joblib
-import numpy as np
 import pandas as pd
 import shap
 from sklearn.pipeline import Pipeline
 
 from src.api.schemas import LoanApplication, PredictionResponse, ReasonCode
 from src.explain.shap_utils import (
-    EXPECTED_TREE_FEATURE_NAMES,
-    REASON_CODE_MAPPINGS,
+    rank_risk_factors,
 )
 from src.utils import load_config, setup_logger
 
@@ -52,22 +49,24 @@ class LoanPredictor:
         self.classifier = self.base_pipeline.named_steps["classifier"]
 
         # Feature names emitted by preprocessor
-        self.feature_names = EXPECTED_TREE_FEATURE_NAMES
+        self.feature_names = list(self.preprocessor.named_steps["imputer"].feature_names_in_)
 
         # Pre-build SHAP TreeExplainer ONCE at startup for fast inference
-        logger.info("Initializing SHAP TreeExplainer at startup for sub-millisecond local explanations …")
+        logger.info("Initializing SHAP TreeExplainer at startup …")
         self.explainer = shap.TreeExplainer(self.classifier)
         logger.info("SHAP TreeExplainer initialized successfully.")
 
         # Thresholds and risk bands
         self.model_version: str = self.api_cfg.get("model_version", "1.0.0")
-        self.decision_threshold: float = float(self.api_cfg.get("decision_threshold", 0.1535))
+        self.decision_threshold: float = float(self.api_cfg["decision_threshold"])
         self.review_threshold: float = float(self.api_cfg.get("review_threshold", 0.3000))
 
         risk_bands = self.api_cfg.get("risk_bands", {})
         self.low_upper: float = float(risk_bands.get("low_upper", 0.05))
-        self.medium_upper: float = float(risk_bands.get("medium_upper", 0.1535))
-        self.high_upper: float = float(risk_bands.get("high_upper", 0.3000))
+        self.medium_upper: float = self.decision_threshold
+        self.high_upper: float = self.review_threshold
+        if not 0 < self.low_upper < self.decision_threshold < self.review_threshold <= 1:
+            raise ValueError("Invalid risk thresholds in API configuration")
 
         logger.info(
             "LoanPredictor ready: decision_cutoff=%.4f  review_cutoff=%.4f  model_version=%s",
@@ -105,54 +104,11 @@ class LoanPredictor:
     ) -> list[list[ReasonCode]]:
         """Compute top-k adverse action reason codes for transformed rows."""
         explanation = self.explainer(X_t_df)
-        shap_values_matrix = explanation.values
-        feature_names = X_t_df.columns.tolist()
-
-        batch_reason_codes: list[list[ReasonCode]] = []
-
-        for row_idx in range(len(X_t_df)):
-            shap_vals = shap_values_matrix[row_idx]
-            feat_vals = X_t_df.iloc[row_idx].values
-
-            # Risk-increasing factors have positive SHAP contribution
-            risk_factors = []
-            for feat, s_val, f_val in zip(feature_names, shap_vals, feat_vals, strict=False):
-                if s_val > 0:
-                    risk_factors.append((feat, float(s_val), float(f_val)))
-
-            # Sort descending by SHAP impact
-            risk_factors.sort(key=lambda x: x[1], reverse=True)
-
-            # If fewer than top_k positive factors, take the top relative factors
-            if len(risk_factors) < top_k:
-                all_sorted = sorted(
-                    zip(feature_names, shap_vals, feat_vals, strict=False),
-                    key=lambda x: x[1],
-                    reverse=True,
-                )
-                risk_factors = [(f, float(s), float(v)) for f, s, v in all_sorted[:top_k]]
-            else:
-                risk_factors = risk_factors[:top_k]
-
-            row_codes: list[ReasonCode] = []
-            for rank, (f_name, s_val, f_val) in enumerate(risk_factors, start=1):
-                msg = REASON_CODE_MAPPINGS.get(
-                    f_name,
-                    f"Elevated risk associated with {f_name.replace('_', ' ')}",
-                )
-                row_codes.append(
-                    ReasonCode(
-                        rank=rank,
-                        feature=f_name,
-                        shap_value=round(s_val, 4),
-                        feature_value=round(f_val, 4) if not np.isnan(f_val) else None,
-                        reason_code=msg,
-                    )
-                )
-
-            batch_reason_codes.append(row_codes)
-
-        return batch_reason_codes
+        names = X_t_df.columns.tolist()
+        return [
+            [ReasonCode(**item) for item in rank_risk_factors(names, scores, values, top_k)]
+            for scores, values in zip(explanation.values, X_t_df.to_numpy(), strict=True)
+        ]
 
     def predict(
         self,
@@ -162,29 +118,7 @@ class LoanPredictor:
         request_id: str | None = None,
     ) -> PredictionResponse:
         """Score a single credit loan application with optional SHAP reason codes."""
-        raw_dict = application.to_raw_dict()
-        df = pd.DataFrame([raw_dict])
-
-        # Calibrated default probability
-        prob = float(self.calibrated_pipeline.predict_proba(df)[0, 1])
-        prob = round(prob, 4)
-
-        risk_band, decision = self._determine_risk_band_and_decision(prob)
-
-        reason_codes: list[ReasonCode] | None = None
-        if explain:
-            X_t = self.preprocessor.transform(df)
-            X_t_df = pd.DataFrame(X_t, columns=self.feature_names)
-            reason_codes = self._compute_reason_codes(X_t_df, top_k=top_k)[0]
-
-        return PredictionResponse(
-            pd=prob,
-            risk_band=risk_band,
-            decision=decision,
-            reason_codes=reason_codes,
-            model_version=self.model_version,
-            request_id=request_id,
-        )
+        return self.predict_batch([application], explain, top_k, request_id)[0]
 
     def predict_batch(
         self,
@@ -211,7 +145,7 @@ class LoanPredictor:
 
         responses: list[PredictionResponse] = []
         for idx, p in enumerate(probs):
-            prob = round(float(p), 4)
+            prob = float(p)
             risk_band, decision = self._determine_risk_band_and_decision(prob)
             rc = batch_reason_codes[idx] if batch_reason_codes else None
 

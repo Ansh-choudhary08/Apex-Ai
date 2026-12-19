@@ -1,135 +1,55 @@
-# Model Card: Retail Credit Default Probability Scoring System
+# Apex AI model card
 
-## 1. Model Details
+**Intended use** — Reproducible demonstration of probability estimation, calibration, explanation and simulated decision policies. Use fictional inputs. The service has not been validated for real lending, consumer notices, financial forecasts or automated decisions affecting people.
 
-- **Model Name**: Calibrated XGBoost Retail Credit Risk Assessor
-- **Version**: 1.0.0
-- **Model Type**: Extreme Gradient Boosted Trees (`XGBClassifier`) with non-parametric Isotonic Probability Calibration (`CalibratedClassifierCV(cv='prefit', method='isotonic')`)
-- **Developer**: Senior ML Engineer (Production Portfolio System)
-- **License**: MIT
-- **Release Date**: October 2026
-- **Source Pipeline**: Preprocessor (`src/features/transformers.py`) + Classifier Pipeline (`models/pipeline_calibrated_xgboost.joblib`)
-- **Dependencies**: Scikit-Learn 1.5+, XGBoost 2.0+, SHAP 0.45+, FastAPI 0.111+, Evidently AI 0.4+
+## Data and target
 
----
+The [Give Me Some Credit training dataset](https://www.kaggle.com/c/GiveMeSomeCredit/data) has 150,000 historical rows. The target `SeriousDlqin2yrs` represents serious delinquency within two years. It is used as a default proxy. The CSV omits actual principal, realized loss and review outcomes.
 
-## 2. Intended Use & Scope
+| Partition | Rows | Positive outcomes | Role |
+| --- | ---: | ---: | --- |
+| Training | 105,000 | 7,018 | Learn preprocessing, tune on training folds and fit models |
+| Validation | 22,500 | 1,504 | Early stopping, isotonic calibration and policy selection |
+| Test | 22,500 | 1,504 | Report model metrics and the fixed policy |
 
-### Primary Intended Use
-- **Real-Time Credit Decision Support**: Estimating the 2-year probability of serious delinquency ($\ge 90$ days past due) for individual retail applicants requesting unsecured consumer credit or credit cards.
-- **Risk Tiering**: Allocating applicants into standardized credit quality bands:
-  - **Low Risk**: $\text{PD} < 0.05$ (Automatic approval)
-  - **Medium Risk**: $0.05 \le \text{PD} < 0.1535$ (Standard approval)
-  - **High Risk**: $0.1535 \le \text{PD} < 0.3000$ (Referred to manual underwriting review)
-  - **Very High Risk**: $\text{PD} \ge 0.3000$ (Automatic adverse action / rejection)
-- **Regulatory Disclosures**: Generating local SHAP adverse action reason codes to satisfy the **Fair Credit Reporting Act (FCRA § 615)** and the **Equal Credit Opportunity Act (ECOA / Regulation B)**.
+The split is stratified with seed 42. It does not simulate deployment on a later time period. The historical test sample was inspected in earlier project versions. Results from this corrected pipeline still need independent confirmation on new data.
 
-### Out-of-Scope & Prohibited Uses
-- **Commercial / Corporate Underwriting**: Model was not trained on corporate balance sheets, cash flow statements, or enterprise financials.
-- **Sole-Determinant Black-Box Rejections**: Must not be used without human-in-the-loop review capabilities and dispute resolution channels.
-- **Microfinance / High-Interest Payday Lending**: Underwriting parameters reflect traditional prime/near-prime unsecured retail credit dynamics.
+## Training and scoring
 
----
+Run `python -m src.bootstrap --trials 1 --reports` with the [local setup](README.md#run-locally) to reproduce the reference experiment. The quick budget evaluates one Optuna configuration with five folds. It provides no evidence of superiority over other hyperparameters. Larger budgets are supported.
 
-## 3. Training & Evaluation Data
+The input contains age, income, dependents, revolving utilization, debt ratio, open credit lines, real estate loans and three delinquency counts. The fitted pipeline adds three sentinel flags and five engineered features. It uses training statistics for caps and imputation. The API validates age and numeric ranges. The estimator uses class weighting and early stopping. The fitted isotonic calibrator maps model scores to probabilities.
 
-- **Source Dataset**: Kaggle *"Give Me Some Credit"* (`cs-training.csv`).
-- **Target Variable**: `SeriousDlqin2yrs` (binary: 1 = borrower experienced 90+ days past due delinquency within 24 months, 0 = otherwise).
-- **Target Imbalance**: **6.68%** positive default incidence (93.32% non-default).
-- **Dataset Partitioning Protocol**:
-  - Stratified split: **70% Train** (105,000 samples) / **15% Validation** (22,500 samples) / **15% Held-Out Test** (22,500 samples).
-  - Seed: **42** fixed globally.
-  - **Data Leakage Isolation**: Imputers, quantile caps, and age replacements were fit strictly on the training partition inside an sklearn `Pipeline`.
-  - **Test Isolation**: The test split was accessed **once** at the conclusion of development for final auditing.
+## Reference test results
 
----
+| Estimator | ROC-AUC | Average precision | Brier | Log loss |
+| --- | ---: | ---: | ---: | ---: |
+| Logistic regression | 0.8543 | 0.3835 | 0.1454 | 0.4704 |
+| Random forest | 0.8596 | 0.3983 | 0.1213 | 0.3876 |
+| Calibrated XGBoost | 0.8615 | 0.3798 | 0.0494 | 0.1793 |
 
-## 4. Performance Metrics & Calibration
+See [full test results](reports/final_test_metrics.csv). Random forest leads on average precision. Only XGBoost received post-training calibration. The validation reliability plot reuses calibration data, so it is a fit diagnostic. The test Brier score measures probability error on separate rows.
 
-Accuracy is intentionally excluded as a headline metric due to target imbalance. All metrics below were computed on the held-out test partition:
+## Policy simulation
 
-| Metric | Logistic Regression | Random Forest | XGBoost (Calibrated Champion) | Target / Threshold |
-| :--- | :---: | :---: | :---: | :---: |
-| **ROC-AUC** | 0.8543 | 0.8596 | **0.8632** | $\ge 0.85$ (Pass) |
-| **PR-AUC** | 0.3835 | 0.3983 | **0.3845** | Substantial lift vs 0.0668 base rate |
-| **KS Statistic** | 0.5518 | 0.5728 | **0.5692** | High class separation |
-| **Gini Index** | 0.7085 | 0.7191 | **0.7264** | Standard credit grading benchmark |
-| **Brier Score** | 0.1454 | 0.1213 | **0.0491** | Sharp probabilistic accuracy |
-| **Log-Loss** | 0.4704 | 0.3876 | **0.1782** | Minimal cross-entropy penalty |
+The [validation sweep](reports/npa_cutoff_sweep.csv) maximizes simulated profit subject to a minimum 65% approval fraction. The threshold is frozen before evaluating test rows. The reference run selects **0.1436**. The demo API uses that fixed setting and a separate review boundary of **0.30**. Rerunning experiments never changes the API policy automatically.
 
-### Probability Calibration Impact
-Raw gradient boosted trees output uncalibrated scores due to class weighting (`scale_pos_weight = 13.962`). Isotonic regression fitted on the validation set (`cv='prefit'`) aligned predicted probabilities with observed default rates:
-- **Brier Score Reduction**: Dropped by **66.2%** from 0.1454 to **0.0491**.
-- **Log-Loss Reduction**: Dropped by **62.1%** from 0.4704 to **0.1782**.
-- **Rank Ordering**: Strictly preserved (KS statistic remained 0.5692).
+| Assumption or result | Value |
+| --- | --- |
+| Exposure proxy | Three times monthly income, bounded to $1,000–$50,000, with training median for missing income |
+| Loss given default | 60% of exposure, with [40% and 80% sensitivity checks](reports/npa_lgd_sensitivity.csv) |
+| Revenue proxy | 12% of exposure for approved non-events |
+| Approve-all loss proxy | $14,651,602.20 |
+| Approved at fixed threshold | 19,860 including 612 positive outcomes |
+| Fixed-threshold loss proxy | $6,495,720.00 |
+| Simulated relative reduction | 55.67% |
 
----
+The [test row](reports/npa_test_policy.csv) treats all non-approved rows as generating zero profit or loss. Its `npa_usd` field measures modeled loss. It cannot quantify actual non-performing asset balances, realized savings or the impact of human review.
 
-## 5. Cost-Sensitive Economics & NPA Back-Test
+## Explanation, monitoring and limits
 
-- **Simulated Exposure**: $\text{EAD} = \text{clip}(\text{MonthlyIncome} \times 3, \$1\,000, \$50\,000)$ with missing income imputed via the training-set median ($5,382).
-- **Assumed LGD**: 60% ($\text{LGD} = 0.60$).
-- **Interest Margin**: 12% lifetime net interest income on good loans.
-- **Optimal Decision Threshold ($\tau^*$)**: **0.1535** (selected on validation set to maximize profit subject to approval rate $\ge 65\%$).
-- **Simulated NPA Impact on Test Set**:
-  - Baseline (approve-all): **$14.62M** NPA.
-  - Optimal Model Policy ($\tau^* = 0.1535$): **$6.80M** NPA (**53.46% NPA reduction**; target $\ge 30\%$).
-  - Net Portfolio Profit: **$36.63M** vs $31.64M baseline (+15.8% gain).
-  - Portfolio Approval Rate: **89.42%**.
-
-*Statement of Simulation*: All economic outcomes are back-tested simulations under stated assumptions and do not constitute certified actuarial guarantees.
-
----
-
-## 6. Model Explainability & Interpretability
-
-- **Explainability Technique**: Exact path-dependent `shap.TreeExplainer` applied to the underlying XGBoost model.
-- **Top 5 Risk Contributors**:
-  1. `RevolvingUtilizationOfUnsecuredLines`: Liquidity strain proxy.
-  2. `TotalPastDue`: Sum of 30-59, 60-89, and 90+ days delinquencies.
-  3. `age`: Demographic credit lifecycle indicator.
-  4. `HasPastDue`: Pristine credit history separator.
-  5. `NumberOfOpenCreditLinesAndLoans`: Aggregate credit exposure volume.
-- **Adverse Action Generation**: Each rejected applicant receives the top-3 positive SHAP risk factors mapped to FCRA/ECOA-compliant plain-language reasons.
-
----
-
-## 7. Fairness, Ethical Considerations & Limitations
-
-### Data Limitations
-- **No Protected Attributes**: The Kaggle GMSC dataset contains **no demographic protected attributes** (race, ethnicity, sex, national origin, religion, or marital status).
-- **Proxy Discrimination Prevention**:
-  - In regulated retail lending, models must never incorporate geographic proxies (such as 5-digit ZIP codes or census tracts) or telecommunication proxies (area codes) that correlate strongly with protected demographic groups.
-  - Feature selection in this pipeline was restricted to financial repayment behavior, credit facility counts, debt obligations, and age.
-- **Age as a Predictor**:
-  - Under ECOA Regulation B (12 CFR § 1002.6(b)(2)), an empirically derived, demonstrably and statistically sound credit scoring system may use age as a predictor, provided that the age of an elderly applicant ($\ge 62$) is not assigned a negative factor or score.
-  - SHAP dependence analysis verifies that applicant risk monotonically decreases or stays flat as age increases beyond 45 years, ensuring compliance with ECOA elderly scoring rules.
-- **Inability to Audit Disparate Impact**:
-  - Because protected demographic labels are absent from the open-source dataset, statistical parity difference and Disparate Impact Ratios (DIR, Four-Fifths Rule) cannot be computed on GMSC.
-  - In commercial banking deployment, fair lending audits using supervisory proxy methodologies (e.g., **BISG** — Bayesian Improved Surname Geocoding) are mandatory.
-
----
-
-## 8. Failure Modes & Operational Vulnerabilities
-
-1. **Extreme Macroeconomic Shocks (Stagflation / Systemic Credit Freezes)**:
-   - The model was trained on historical consumer credit profiles. In an unprecedented economic contraction (e.g. sharp national unemployment surge), baseline default rates will shift upward across all risk bands.
-2. **Missing Income Imputation Bias**:
-   - ~19.8% of training borrowers omit reported income. Imputing the median ($5,382) works well for standard retail pools, but high-wealth applicants with missing income may receive skewed debt-to-income proxy values.
-3. **Synthetic Sentinel Flag Abuse**:
-   - Values `96` and `98` represent missing or invalid delinquency records. If an upstream loan origination system changes reporting codes, sentinel flag generation will degrade.
-
----
-
-## 9. Continuous Monitoring & Governance Plan
-
-- **Statistical Shift Detection**:
-  - Automated weekly Population Stability Index (PSI) runs on scored applications logged to [`logs/predictions.jsonl`](logs/predictions.jsonl).
-  - Kolmogorov-Smirnov and Chi-square statistical drift tests across all feature inputs.
-- **Alert & Retrain Thresholds**:
-  - $\text{PSI} < 0.10$: Green / Stable (normal operation).
-  - $0.10 \le \text{PSI} < 0.25$: Yellow / Warning (increase monitoring frequency, review origination channels).
-  - $\text{PSI} \ge 0.25$: Red / Alert.
-- **Model Retraining Trigger**:
-  - Triggered if $\ge 2$ key features reach $\text{PSI} \ge 0.25$, or if the prediction score PSI exceeds $0.25$, or if rolling validation AUC drops by $> 0.03$.
-- **Audit Logging**: Every scoring request is timestamped and recorded in JSON Lines format with correlation ID, input payload, calibrated probability, and latency.
+- [SHAP results](reports/feature_importance_note.md) describe the base tree score in log-odds before calibration. Related features can share importance. Contributions cannot establish a cause, guarantee a change in outcome or support formal adverse-action notices.
+- [Drift results](reports/drift/psi_report_simulated_shift.csv) use an intentionally shifted sample. Alerts on three key features demonstrate the offline checks. No live population is being monitored.
+- Age is used directly. The model may reproduce historical inequities or rely on proxies. Neither overall AUC nor the absence of a column demonstrates fairness. Subgroup performance and uncertainty require separate evaluation.
+- Training and calibration depend on historical class proportions. Changes in data quality, population or economic conditions can alter probability reliability. Missing-value patterns and extreme inputs deserve separate monitoring.
+- Model version `1.0.0` is a configured label. It is not a unique identifier for a retraining run. Local and container builds train independently. See the [release checklist](TASKS.md) before considering broader use.

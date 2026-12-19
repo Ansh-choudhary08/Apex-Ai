@@ -3,7 +3,7 @@
 This module provides model explainability for the champion XGBoost model:
 - Global feature importance (beeswarm summary plot, mean |SHAP| bar plot).
 - Feature dependence plots for top risk drivers.
-- Local sample explanation and regulatory reason codes (Adverse Action notice mapping)
+- Local sample explanation and positive SHAP contributions
   via ``get_reason_codes(row, top_k=3)``.
 
 All transformations adhere to Hard Rule #1 (no leakage: preprocessors fit on train only).
@@ -52,32 +52,28 @@ EXPECTED_TREE_FEATURE_NAMES: list[str] = [
     "DebtToIncomeProxy",
 ]
 
-# Plain-language Adverse Action reason codes for retail credit underwriting
-REASON_CODE_MAPPINGS: dict[str, str] = {
-    "RevolvingUtilizationOfUnsecuredLines": "High credit line utilization on revolving unsecured accounts",
-    "TotalPastDue": "Elevated cumulative delinquency count across all borrowing facilities",
-    "HasPastDue": "History of past-due payments on prior credit facilities",
-    "NumberOfTimes90DaysLate": "History of 90+ day late payments",
-    "NumberOfTime30-59DaysPastDueNotWorse": "History of 30-59 day delinquent payments",
-    "NumberOfTime60-89DaysPastDueNotWorse": "History of 60-89 day delinquent payments",
-    "DebtRatio": "High monthly debt obligations relative to monthly income",
-    "DebtToIncomeProxy": "High estimated overall debt burden relative to household income",
-    "age": "Age profile indicates higher statistical delinquency probability",
-    "MonthlyIncome": "Low or unverified monthly gross income",
-    "HasMissingIncome": "Absence of verified monthly income documentation",
-    "IncomePerDependent": "Low disposable household income per financial dependent",
-    "NumberOfOpenCreditLinesAndLoans": "Unfavorable open credit lines and borrowing volume",
-    "NumberRealEstateLoansOrLines": "Elevated leverage across mortgages and real estate loans",
-    "NumberOfDependents": "High household dependent count relative to verified earnings",
-    "NumberOfTimes90DaysLate__sentinel_flag": "Irregular delinquency reporting pattern in 90+ day late history",
-    "NumberOfTime30-59DaysPastDueNotWorse__sentinel_flag": "Irregular delinquency reporting pattern in 30-59 day late history",
-    "NumberOfTime60-89DaysPastDueNotWorse__sentinel_flag": "Irregular delinquency reporting pattern in 60-89 day late history",
+# Describe the measured contribution without inferring personal circumstances.
+REASON_CODE_MAPPINGS = {
+    "RevolvingUtilizationOfUnsecuredLines": "Revolving credit utilization",
+    "TotalPastDue": "Total late payment count",
+    "HasPastDue": "Late payment indicator",
+    "NumberOfTimes90DaysLate": "Payments late by 90 days or more",
+    "NumberOfTime30-59DaysPastDueNotWorse": "Payments late by 30–59 days",
+    "NumberOfTime60-89DaysPastDueNotWorse": "Payments late by 60–89 days",
+    "DebtRatio": "Reported debt ratio",
+    "DebtToIncomeProxy": "Income-adjusted debt ratio",
+    "age": "Age in years",
+    "MonthlyIncome": "Monthly income",
+    "HasMissingIncome": "Missing income indicator",
+    "IncomePerDependent": "Income per household member",
+    "NumberOfOpenCreditLinesAndLoans": "Open credit lines and loans",
+    "NumberRealEstateLoansOrLines": "Real estate loan count",
+    "NumberOfDependents": "Dependent count",
+    "NumberOfTimes90DaysLate__sentinel_flag": "90+ day reporting flag",
+    "NumberOfTime30-59DaysPastDueNotWorse__sentinel_flag": "30–59 day reporting flag",
+    "NumberOfTime60-89DaysPastDueNotWorse__sentinel_flag": "60–89 day reporting flag",
 }
 
-
-# ---------------------------------------------------------------------------
-# Preprocessor & Model Loading
-# ---------------------------------------------------------------------------
 
 def load_champion_pipeline(model_path: str | Path | None = None) -> Pipeline:
     """Load the trained XGBoost champion Pipeline (preprocessor + classifier).
@@ -277,7 +273,7 @@ def get_reason_codes(
     pipeline: Pipeline | None = None,
     top_k: int = 3,
 ) -> list[dict[str, Any]]:
-    """Compute top regulatory adverse action reason codes for a credit applicant.
+    """Compute top positive SHAP contributions for a credit applicant.
 
     Evaluates local SHAP values for the borrower row and selects the top-k
     risk-increasing features (SHAP > 0, highest positive contribution to default probability),
@@ -286,7 +282,7 @@ def get_reason_codes(
     Args:
         row: Input record (single-row DataFrame, Series, or dictionary of raw features).
         pipeline: Optional fitted Pipeline. If None, loads models/pipeline_xgb.joblib.
-        top_k: Number of adverse action reason codes to return (typically 3 or 4 per FCRA/ECOA).
+        top_k: Number of adverse action reason codes to return.
 
     Returns:
         List of dictionaries with reason code details:
@@ -327,27 +323,19 @@ def get_reason_codes(
     shap_vals = explanation.values[0]
     feat_vals = X_t_df.iloc[0].values
 
-    # Find risk-increasing features (SHAP > 0 increases default log-odds)
-    risk_contributions: list[tuple[str, float, float]] = []
-    for f_name, s_val, f_val in zip(feature_names, shap_vals, feat_vals, strict=False):
-        if s_val > 0:
-            risk_contributions.append((f_name, float(s_val), float(f_val)))
+    return rank_risk_factors(feature_names, shap_vals, feat_vals, top_k)
 
-    # Sort descending by SHAP magnitude (largest risk contributor first)
-    risk_contributions.sort(key=lambda x: x[1], reverse=True)
 
-    # In case there are fewer than top_k positive features (e.g. extremely low-risk borrower),
-    # fall back to highest relative SHAP values
-    if len(risk_contributions) < top_k:
-        all_sorted = sorted(
-            zip(feature_names, shap_vals, feat_vals, strict=False),
-            key=lambda x: x[1],
-            reverse=True,
-        )
-        risk_contributions = [(f, float(s), float(v)) for f, s, v in all_sorted[:top_k]]
-    else:
-        risk_contributions = risk_contributions[:top_k]
-
+def rank_risk_factors(
+    feature_names: list[str], shap_vals: np.ndarray, feat_vals: np.ndarray, top_k: int,
+) -> list[dict[str, Any]]:
+    """Return up to top_k positive contributions at the displayed precision."""
+    factors = [
+        (name, round(float(score), 4), float(value))
+        for name, score, value in zip(feature_names, shap_vals, feat_vals, strict=True)
+        if round(float(score), 4) > 0
+    ]
+    risk_contributions = sorted(factors, key=lambda item: item[1], reverse=True)[:top_k]
     results: list[dict[str, Any]] = []
     for rank, (feat, s_val, f_val) in enumerate(risk_contributions, start=1):
         message = REASON_CODE_MAPPINGS.get(
@@ -373,50 +361,21 @@ def write_feature_importance_note(
     ranked_features: list[tuple[str, float]],
     output_path: Path,
 ) -> None:
-    """Generate markdown note explaining whether top features look sensible from domain logic."""
-    content = f"""# Credit Risk Feature Importance & SHAP Interpretability Note
-
-**Model Analyzed**: XGBoost Champion (Early-Stopping Iteration 292, Validation AUC = 0.8707)
-**Methodology**: TreeExplainer (exact path-dependent SHAP values on validation partition)
-
----
-
-## 1. Top Feature Importance Ranking (Mean |SHAP|)
-
-| Rank | Feature | Mean |SHAP| Impact | Underwriting Domain Rationale |
-| :---: | :--- | :---: | :--- |
-| **1** | `{ranked_features[0][0]}` | **{ranked_features[0][1]:.4f}** | Primary liquidity / leverage proxy. High utilization on revolving credit cards indicates cash-flow distress. |
-| **2** | `{ranked_features[1][0]}` | **{ranked_features[1][1]:.4f}** | Cumulative historical delinquency indicator. Past repayment behavior is the strongest predictor of future default. |
-| **3** | `{ranked_features[2][0]}` | **{ranked_features[2][1]:.4f}** | Age profile. Younger borrowers statistically experience higher employment volatility and have thinner credit files. |
-| **4** | `{ranked_features[3][0]}` | **{ranked_features[3][1]:.4f}** | Binary delinquency flag. Differentiates pristine credit files from any historical blemish. |
-| **5** | `{ranked_features[4][0]}` | **{ranked_features[4][1]:.4f}** | Total credit lines. Reflects exposure breadth and overall borrowing activity. |
-
----
-
-## 2. Domain Sensibility Assessment
-
-Does the XGBoost model's feature prioritization align with established retail credit underwriting logic? **Yes, strongly.**
-
-1. **Revolving Line Utilization (`RevolvingUtilizationOfUnsecuredLines`)**:
-   - In standard credit scoring (e.g., FICO / VantageScore), credit utilization carries ~30% of total score weight.
-   - The SHAP beeswarm shows an abrupt upward inflection once utilization exceeds 0.50–0.80, accurately capturing liquidity distress.
-
-2. **Delinquency Metrics (`TotalPastDue`, `HasPastDue`, `NumberOfTimes90DaysLate`)**:
-   - Severe late payments (90+ days) and aggregate delinquency counts push SHAP values strongly positive (increasing default log-odds).
-   - Borrowers with zero past-due occurrences receive consistently negative SHAP adjustments (protective / prime tier credit).
-
-3. **Demographic and Debt Burden Factors (`age`, `DebtRatio`, `IncomePerDependent`)**:
-   - SHAP dependence plots confirm monotonicity: higher debt burden and lower income-per-dependent push default probability upwards.
-   - Older borrowers exhibit lower default log-odds, stabilizing after age ~45–50.
-
----
-
-## 3. Regulatory Compliance: Adverse Action Reason Codes
-
-Under the **Fair Credit Reporting Act (FCRA § 615)** and the **Equal Credit Opportunity Act (ECOA / Regulation B)**, lenders rejecting or adverse-actioning an applicant must disclose the top key factors that adversely affected the credit score.
-
-Using `get_reason_codes(row, top_k=3)`, each rejected applicant is provided human-readable, auditable reason codes derived from their individual positive SHAP contributions (e.g., *"High credit line utilization on revolving unsecured accounts"* or *"History of 90+ day late payments"*), ensuring compliance with model explainability mandates.
-"""
+    """Report measured rankings without assuming a particular model or order."""
+    lines = [
+        "# XGBoost feature importance",
+        "",
+        "Mean absolute SHAP values on the validation sample measure average impact "
+        "on the raw model score in log-odds. They do not show direction or causation.",
+        "",
+        "| Rank | Feature | Mean absolute SHAP |",
+        "| ---: | --- | ---: |",
+    ]
+    lines.extend(
+        f"| {i} | {name} | {value:.4f} |"
+        for i, (name, value) in enumerate(ranked_features, 1)
+    )
+    content = "\n".join(lines) + "\n"
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with open(output_path, "w", encoding="utf-8") as f:
         f.write(content)

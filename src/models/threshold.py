@@ -186,11 +186,11 @@ def sweep_cutoffs(
     Returns:
         DataFrame with one row per cutoff, sorted ascending by cutoff.
     """
-    cutoffs = np.linspace(lo, hi, n_steps)
+    cutoffs = np.linspace(lo, hi, n_steps).round(4)
     rows: list[dict[str, float]] = []
 
-    # Approve-all baseline (cutoff=1.0: approve everyone)
-    baseline = portfolio_metrics_at_cutoff(y_true, y_prob, ead, cutoff=1.0, lgd=lgd, interest_margin=interest_margin)
+    # Include exact 1.0 scores in the approve-all baseline.
+    baseline = portfolio_metrics_at_cutoff(y_true, y_prob, ead, cutoff=np.inf, lgd=lgd, interest_margin=interest_margin)
     baseline_npa = baseline["npa_usd"]
     baseline_profit = baseline["profit_usd"]
     logger.info(
@@ -232,10 +232,7 @@ def select_optimal_cutoff(
     """
     eligible = sweep_df[sweep_df["approval_rate"] >= min_approval_rate]
     if eligible.empty:
-        logger.warning(
-            "No cutoff satisfies approval_rate >= %.2f — relaxing to all cutoffs.", min_approval_rate
-        )
-        eligible = sweep_df
+        raise ValueError(f"No cutoff satisfies minimum approval rate {min_approval_rate}")
 
     best_idx = eligible[optimize].idxmax()
     best_row = eligible.loc[best_idx]
@@ -280,7 +277,7 @@ def lgd_sensitivity_table(
     """
     rows = []
     for lgd in lgd_values:
-        baseline = portfolio_metrics_at_cutoff(y_true, y_prob, ead, cutoff=1.0, lgd=lgd, interest_margin=interest_margin)
+        baseline = portfolio_metrics_at_cutoff(y_true, y_prob, ead, cutoff=np.inf, lgd=lgd, interest_margin=interest_margin)
         m = portfolio_metrics_at_cutoff(y_true, y_prob, ead, cutoff=optimal_cutoff, lgd=lgd, interest_margin=interest_margin)
         npa_reduction = (baseline["npa_usd"] - m["npa_usd"]) / baseline["npa_usd"] if baseline["npa_usd"] > 0 else 0.0
         rows.append({

@@ -1,389 +1,275 @@
-# Loan Default Prediction: Production Credit Scoring System
+# Apex Underwrite AI
 
-[![CI Pipeline](https://github.com/organization/loan-default-prediction/actions/workflows/ci.yml/badge.svg)](https://github.com/organization/loan-default-prediction/actions/workflows/ci.yml)
-[![Python 3.11](https://img.shields.io/badge/python-3.11-blue.svg)](https://www.python.org/downloads/release/python-3110/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.111+-009688.svg)](https://fastapi.tiangolo.com/)
-[![Docker Multi-Stage](https://img.shields.io/badge/docker-multi--stage-2496ED.svg)](https://www.docker.com/)
-[![Code style: ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+A browser-based credit risk simulator with a Python training pipeline, a FastAPI service and model explanations. Start with a fictional profile, change one field and inspect how the estimated probability of serious delinquency changes over a two-year horizon.
 
-An end-to-end, production-grade credit risk modeling system designed to predict 2-year serious delinquency on retail loans using **Logistic Regression**, **Random Forest**, and **XGBoost**. Features **Isotonic probability calibration**, **SHAP TreeExplainer** regulatory adverse action reason codes, **Evidently AI & PSI drift monitoring**, and a sub-20ms **FastAPI real-time scoring microservice**.
+[Run locally](#run-locally) · [Run with Docker](#run-with-docker) · [Use the dashboard](#use-the-dashboard) · [Call the API](#call-the-api) · [Model card](MODEL_CARD.md) · [Interview and learning guide](INTERVIEW_GUIDE.md)
 
----
+![Apex dashboard showing an example assessment, probability gauge and SHAP contributions](docs/dashboard.png)
 
-## 📋 Problem Statement & Business Objectives
+> This is an educational portfolio project. Use fictional inputs only. The simulated labels are unsuitable for real lending, and SHAP explanations do not establish causality or regulatory compliance.
 
-In consumer credit underwriting, assessing borrower default risk accurately is essential for solvency and profitability. Naive machine learning models optimized solely for uncalibrated accuracy or discrimination fail in production because:
-1. **Class Imbalance & Asymmetric Costs**: Defaults represent only ~6.7% of borrowers, but an approved default (False Negative) costs orders of magnitude more than a rejected good borrower (False Positive).
-2. **Probability Miscalibration**: Raw tree ensemble probabilities are distorted by class re-weighting, making them unsuitable for financial risk pricing.
-3. **Regulatory Explainability**: Laws such as the **Fair Credit Reporting Act (FCRA § 615)** and **Equal Credit Opportunity Act (ECOA / Regulation B)** mandate that rejected applicants receive verifiable adverse action reason codes.
-4. **Train-Serve Skew & Drift**: Transformations applied inconsistently between training and production degrade live decisions.
+## Start here
 
-### Core Project Goals
-- **Discriminative Target**: Held-out test set $\text{ROC-AUC} \ge 0.85$ (achieved **0.8632**).
-- **Economic Objective**: Demonstrate $\sim 30\%$ reduction in simulated Non-Performing Assets (NPAs) via cost-sensitive decision threshold optimization (achieved **53.5%**).
-- **Latency SLA**: Real-time scoring p95 latency $< 100\text{ ms}$ (achieved **19.9 ms** standard, **47.5 ms** explainable).
-- **Zero Leakage**: All imputers, caps, and scalers fit strictly on training splits inside sklearn pipelines.
+You need Git and either **Python 3.11** or **Docker with Compose v2**. The first installation needs internet access. The repository includes the training CSV. Both routes create their own model artifacts, so you can start from a fresh clone.
 
----
+```sh
+git clone https://github.com/Ansh-choudhary08/Apex-Ai.git
+cd Apex-Ai
+```
 
-## 📊 Dataset Overview
+Already have the code? Open a terminal in the directory containing `pyproject.toml` and `docker-compose.yml`. Run every command from that directory. The folder name can differ from the GitHub name.
 
-- **Source**: Kaggle *"Give Me Some Credit"* (`data/raw/cs-training.csv`).
-- **Volume**: 150,000 historical borrower records across 10 predictors.
-- **Target (`SeriousDlqin2yrs`)**: Binary indicator of whether a borrower experienced 90+ days past due delinquency within 24 months. Positive default incidence is **6.68%** (strongly imbalanced).
-- **Data Quality Issues Handled**:
-  - Missingness: `MonthlyIncome` (~19.8% missing) and `NumberOfDependents` (~2.6% missing) imputed with training-set medians.
-  - Sentinel Values: `NumberOfTime30-59DaysPastDueNotWorse`, `NumberOfTimes90DaysLate`, and `NumberOfTime60-89DaysPastDueNotWorse` contain sentinel values `96` and `98` (treated as missing and extracted into binary sentinel indicators).
-  - Outliers: `RevolvingUtilizationOfUnsecuredLines` and `DebtRatio` capped at training 99th percentiles.
-  - Invalid Values: Records with `age < 18` corrected to training median.
+## Run locally
 
----
+### Windows PowerShell
 
-## 🏗️ System Architecture
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -X utf8 -m src.bootstrap --trials 1 --reports
+.\.venv\Scripts\python.exe -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000
+```
+
+If the Python launcher is missing, use `python -m venv .venv` after confirming `python --version` shows 3.11. The explicit path above works without running an activation script.
+
+### macOS or Linux
+
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python -m src.bootstrap --trials 1 --reports
+python -m uvicorn src.api.main:app --host 127.0.0.1 --port 8000
+```
+
+On macOS, install OpenMP with `brew install libomp` if XGBoost reports a missing `libomp.dylib`. On Debian or Ubuntu, a missing `libgomp.so.1` requires the `libgomp1` package.
+
+Open [the simulator](http://127.0.0.1:8000/) once Uvicorn reports startup complete. Stop it with **Ctrl+C**. On later runs, only repeat the Uvicorn command using the same environment.
+
+**What gets built?** Bootstrap validates the dataset, writes Parquet splits, fits preprocessors, trains three models and calibrates XGBoost. `--reports` also generates validation metrics, a test evaluation, SHAP plots and a simulated drift report. Omit it for a quicker dashboard-only setup. Rebuilding overwrites generated models and reports. Stop the server first and restart it afterward.
+
+## Run with Docker
+
+Start Docker Desktop in Linux container mode or use Docker Engine with the Compose plugin. No host Python environment is needed.
+
+```sh
+docker compose up --build -d --wait
+docker compose ps
+docker compose logs --tail 50 scoring-api
+```
+
+Open [the dashboard](http://127.0.0.1:8000/) or [health check](http://127.0.0.1:8000/health). The first build downloads Python packages and trains models on CPU. Later builds reuse unchanged layers. If your Compose version lacks `--wait`, omit it and check `docker compose ps` until the service is healthy.
+
+```sh
+# Follow logs. Ctrl+C stops log streaming.
+docker compose logs -f scoring-api
+
+# Stop and remove this project's container and network.
+docker compose down
+
+# Start the built image again.
+docker compose up -d --wait
+```
+
+To change the host port or tuning budget, set `APEX_PORT` or `TRIALS` before building. The defaults are `8000` and `1`. Example overrides for a single shell session follow.
+
+```powershell
+# PowerShell
+$env:APEX_PORT = "8080"
+$env:TRIALS = "5"
+docker compose up -d --build --wait
+```
+
+```bash
+# macOS or Linux
+APEX_PORT=8080 TRIALS=5 docker compose up -d --build --wait
+```
+
+Use [port 8080](http://127.0.0.1:8080/) with those overrides. Use only one server per port.
+
+**Docker without Compose**
+
+```sh
+docker build -f docker/Dockerfile --build-arg TRIALS=1 -t apex-ai:local .
+docker run --rm -p 127.0.0.1:8000:8000 apex-ai:local
+```
+
+The multi-stage build trains from the bundled CSV, then copies serving models into the non-root runtime image. Host model files, personal logs, virtual environments and training rows are excluded from the runtime image. Compose binds the published port to loopback. Container audit logs are ephemeral. Use local training for reports you want to keep.
+
+## Use the dashboard
+
+1. Open [Apex](http://127.0.0.1:8000/) and wait for **Model online**.
+2. Choose **Steady payments**, **High utilization** or **Missed payments**. Click **Run assessment**.
+3. Read the probability, risk band and simulated action. Positive SHAP values identify features that raised the underlying tree score relative to its baseline. They are in log-odds, so adding them to the displayed probability would be incorrect.
+4. Change a single field and score again. Edits clear the previous result. **Reset** restores the first sample.
+5. Try leaving income or dependents blank to exercise missing-value handling.
+
+The form takes revolving utilization in percent. Enter `35` for 35%. The API expects `0.35`. Debt ratio is a decimal in both interfaces.
+
+| Calibrated probability | Band | Demo action |
+| --- | --- | --- |
+| Below 5% | Low | Approve |
+| 5% to below 14.36% | Medium | Approve |
+| 14.36% to below 30% | High | Manual review |
+| 30% and above | Very high | Reject |
+
+The reference threshold comes from the one-trial validation sweep. The review boundary is a separate demo setting. See [config.yaml](configs/config.yaml). Training does not silently change the API policy. A different run can produce different scores and cutoffs.
+
+## Call the API
+
+Open [Swagger UI](http://127.0.0.1:8000/docs), expand **POST /predict**, select **Try it out**, set `explain` to `true` and execute the provided example. [OpenAPI JSON](http://127.0.0.1:8000/openapi.json) provides the machine-readable schema.
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| GET | `/` | Dashboard with bundled styles and JavaScript |
+| GET | `/health` | Model and explainer readiness |
+| GET | `/model-info` | Model version, calibration, thresholds and feature metadata |
+| POST | `/predict` | Score one record |
+| POST | `/predict/batch` | Score 1–1,000 records in input order |
+
+### Cross-platform API example
+
+Save this as `demo.py` in a separate terminal and run `python demo.py` with Python 3.11. It uses the standard library and works against either server.
+
+```python
+import json
+from urllib.request import Request, urlopen
+
+base = "http://127.0.0.1:8000"
+sample = {
+    "age": 48,
+    "monthly_income": 8500,
+    "number_of_dependents": 1,
+    "debt_ratio": 0.22,
+    "revolving_utilization": 0.08,
+    "num_open_credit_lines": 8,
+    "num_real_estate_loans": 1,
+    "num_30_59_days_past_due": 0,
+    "num_60_89_days_past_due": 0,
+    "num_90_days_late": 0,
+}
+
+def score(path, payload):
+    request = Request(
+        base + path,
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urlopen(request, timeout=30) as response:
+        return json.load(response)
+
+print(score("/predict?explain=true&top_k=3", sample))
+other = dict(sample, num_90_days_late=2)
+print(score("/predict/batch", {"applications": [sample, other]}))
+```
+
+Both routes accept snake_case fields and the original CSV feature names. `explain` defaults to false. `top_k` ranges from 1 to 5 and defaults to 3. Fewer reasons may be returned if fewer features increased risk. A batch returns `total_count` and `predictions`.
+
+- `pd` is a probability between 0 and 1. For example, `0.08` means 8%.
+- `decision` and `risk_band` apply the configured boundaries to the unrounded probability.
+- `reason_codes` contains feature names, transformed feature values, signed contributions and readable labels when explanations are enabled.
+- `model_version` and `request_id` identify the response. Check `X-Request-ID` and `X-Process-Time-Ms` in response headers.
+- HTTP 422 means an input failed validation. Check `details` for the field and reason. Examples include an age outside 18–120, negative counts, unknown keys and an empty batch. See [schemas.py](src/api/schemas.py) for exact bounds.
+
+## How the model works
+
+The [Give Me Some Credit dataset](https://www.kaggle.com/c/GiveMeSomeCredit/data) contains 150,000 records. `SeriousDlqin2yrs` marks serious delinquency over two years. There are 10,026 positive labels (6.684%). This outcome is a proxy for default. The CSV contains no actual loan balances or realized portfolio profits. Review the source terms before redistributing data.
 
 ```mermaid
-flowchart TD
-    subgraph Data["1. Data Pipeline (Leakage-Free)"]
-        Raw["Raw Data (cs-training.csv)"] --> Ingest["Ingest & Parquet Convert (data/interim)"]
-        Ingest --> Validate["Data Validation (Schema, dtypes, bounds)"]
-        Validate --> Split["Stratified 70/15/15 Split (Seed 42)"]
-        Split --> TrainSet["Train (105,000 rows)"]
-        Split --> ValSet["Validation (22,500 rows)"]
-        Split --> TestSet["Test (22,500 rows - Untouched until audit)"]
-    end
-
-    subgraph FeatureEng["2. Leakage-Free Preprocessors"]
-        TrainSet --> FitPipe["Fit Preprocessor on Train ONLY"]
-        FitPipe --> PipeLR["preprocessor_lr.joblib (Capper + Imputer + Scaler)"]
-        FitPipe --> PipeTree["preprocessor_tree.joblib (Capper + Imputer)"]
-    end
-
-    subgraph Modeling["3. Modeling & Calibration"]
-        TrainSet --> LR["Logistic Regression (L2, Balanced)"]
-        TrainSet --> RF["Random Forest (300 trees, Balanced Subsample)"]
-        TrainSet --> Optuna["Optuna TPE (25 trials, 5-Fold Stratified CV on Train)"]
-        Optuna --> XGB["XGBoost Classifier (Early Stopping on Val AUC)"]
-        XGB --> Calibrate["Isotonic Calibration on Validation Set"]
-        Calibrate --> ChampModel["pipeline_calibrated_xgboost.joblib"]
-    end
-
-    subgraph Decision["4. Cost-Sensitive NPA Optimization"]
-        ValSet & ChampModel --> CutoffSweep["Cutoff Sweep (0.01 - 0.50)"]
-        CutoffSweep --> OptCutoff["Optimal Cutoff τ* = 0.1535 (Max Profit @ Approval >= 65%)"]
-        TestSet & ChampModel --> FinalTest["Final Test Audit (Evaluated ONCE)"]
-    end
-
-    subgraph ExplainMonitoring["5. Governance & Explainability"]
-        ChampModel --> SHAP["SHAP TreeExplainer (Global & Reason Codes)"]
-        TrainSet & TestSet --> SimDrift["Simulate Macro Shift & Evidently HTML Drift Report"]
-    end
-
-    subgraph Serving["6. Production Serving & Deployment"]
-        ChampModel & OptCutoff & SHAP --> API["FastAPI Microservice (src/api/main.py)"]
-        API --> Endpoints["/predict | /predict/batch | /health | /model-info"]
-        API --> AuditLog["logs/predictions.jsonl (Audit Trail)"]
-        API --> Docker["Docker Multi-Stage Container (Non-root, Healthcheck)"]
-    end
+flowchart LR
+    A[CSV] --> B[Validation and stratified split]
+    B --> C[Train 70%]
+    C --> D[Preprocessing and model fitting]
+    D --> E[XGBoost]
+    B --> F[Validation 15%]
+    F --> G[Early stopping and isotonic calibration]
+    E --> G
+    G --> H[Validation policy sweep]
+    H --> I[Fixed cutoff evaluation]
+    B --> J[Test 15%]
+    J --> I
+    G --> K[FastAPI and dashboard]
+    E --> L[Tree SHAP]
+    L --> K
 ```
 
----
+1. **Data** — Remove the export index and stratify by the label with seed 42. Training uses 105,000 rows. Validation and test contain 22,500 each.
+2. **Features** — Flag special delinquency values 96 and 98, repair invalid historical ages, cap extreme ratios, engineer aggregates and impute missing values. Ten raw inputs become 18 model features. The linear baseline also uses log transforms and scaling.
+3. **Training** — Compare weighted logistic regression, random forest and histogram-based XGBoost. Optuna evaluates XGBoost settings with five stratified training folds. Each fold fits its own preprocessing. Early stopping uses validation AUC.
+4. **Calibration** — Fit an isotonic mapping on validation data to convert scores into estimated probabilities. Inspect [test metrics](reports/final_test_metrics.csv) separately from [validation metrics](reports/model_comparison.csv).
+5. **Simulation** — Choose a cutoff on validation data, then evaluate that one cutoff on test data. The binary simulation treats all non-approved records as declined. It does not model the outcome or cost of manual review.
+6. **Monitoring** — Compare training distributions with a deliberately shifted sample. PSI and statistical tests flag distribution changes. The example raises a retraining signal without retraining automatically.
 
-## 📈 Experimental Results
+### Reference run
 
-### 1. Final Held-Out Test Set Metrics (`reports/final_test_metrics.csv`)
-*The test set was isolated until final audit and evaluated exactly once.*
+The checked-in reports use a single Optuna trial on Python 3.11. This exercises the training path and does not constitute a broad hyperparameter search. Platform, dependency and training differences can change results.
 
-| Model | ROC-AUC | PR-AUC | KS Statistic | Gini Coefficient | Brier Score | Log-Loss |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Logistic Regression** | 0.8543 | 0.3835 | 0.5518 | 0.7085 | 0.1454 | 0.4704 |
-| **Random Forest (300 trees)** | 0.8596 | 0.3983 | 0.5728 | 0.7191 | 0.1213 | 0.3876 |
-| **XGBoost (Isotonic Calibrated)** | **0.8632** | **0.3845** | **0.5692** | **0.7264** | **0.0491** | **0.1782** |
+| Test model | ROC-AUC ↑ | Average precision ↑ | Brier score ↓ |
+| --- | ---: | ---: | ---: |
+| Logistic regression | 0.8543 | 0.3835 | 0.1454 |
+| Random forest | 0.8596 | **0.3983** | 0.1213 |
+| Calibrated XGBoost | **0.8615** | 0.3798 | **0.0494** |
 
-> **Key Takeaway**: All three models exceeded the target threshold of $\text{ROC-AUC} \ge 0.85$. Isotonic calibration improved the Brier score by **66.2%** (from 0.1454 down to 0.0491), ensuring probabilities reflect real empirical default frequencies.
+Random forest leads on average precision. Only XGBoost received explicit calibration, which matters when comparing probability errors. The CSV calls average precision `pr_auc`. ROC-AUC measures ranking and is not classification accuracy.
 
-### 2. Validation Set Decile Lift Analysis (`reports/decile_lift_xgb.csv`)
+The [validation sweep](reports/npa_cutoff_sweep.csv) selected 0.1436. The [test simulation](reports/npa_test_policy.csv) approved 19,860 of 22,500 records, including 612 positives. Its modeled loss was 55.67% below the approve-all baseline. This is a hypothetical calculation. The [model card](MODEL_CARD.md) details assumptions and evaluation limits.
 
-| Decile | Applications ($N$) | Defaults Captured | Default Rate | Cumulative Defaults Captured | Cumulative Capture % | Lift |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **1 (Highest Risk)** | 2,250 | 855 | 38.00% | 855 | **56.85%** | **5.68x** |
-| **2** | 2,250 | 259 | 11.51% | 1,114 | **74.07%** | 1.72x |
-| **3** | 2,250 | 145 | 6.44% | 1,259 | **83.71%** | 0.96x |
-| **4** | 2,250 | 92 | 4.09% | 1,351 | 89.83% | 0.61x |
-| **10 (Lowest Risk)** | 2,250 | 11 | 0.49% | 1,504 | 100.00% | 0.07x |
+## Development and verification
 
----
+Use the activated local environment. On Windows, substitute `.\.venv\Scripts\python.exe` for `python` if needed. Use `-X utf8` for terminals with limited Unicode support.
 
-## 💼 Cost-Sensitive Decision & NPA Back-Test Simulation
-
-### Simulation Assumptions (Documented per Hard Rule #8)
-Because the Kaggle GMSC dataset does not record original loan principal amounts, exposure was modeled synthetically:
-- **Exposure at Default (EAD)**: $\text{EAD} = \text{clip}(\text{MonthlyIncome} \times 3, \$1\,000, \$50\,000)$. Missing income was filled using the training-set median ($5,382) to prevent test-set leakage.
-- **Loss Given Default (LGD)**: 60% ($\text{LGD} = 0.60$) base case.
-- **Interest Margin**: 12% lifetime net interest margin on approved, non-defaulting loans.
-- **Non-Performing Assets (NPA)**: Defined as $\sum (\text{EAD}_i \times \text{LGD})$ across approved borrowers who default.
-- **Baseline**: Approve-all policy ($\tau = 1.0$).
-
-### Decision Cutoff Sweep & Performance at $\tau^* = 0.1535$
-The optimal decision cutoff $\tau^* = 0.1535$ was selected on the validation set to maximize expected portfolio profit subject to an approval rate constraint $\ge 65\%$:
-
-| Decision Cutoff ($\tau$) | Approval Rate | Approved Defaulters | Simulated NPA ($) | NPA Reduction vs Baseline | Expected Profit ($) |
-| :---: | :---: | :---: | :---: | :---: | :---: |
-| 0.0500 | 64.50% | 208 | $2,243,068 | 84.66% | $30,380,342 |
-| 0.1000 | 83.09% | 464 | $4,970,627 | 66.00% | $35,909,008 |
-| **0.1535 ($\tau^*$)** | **89.42%** | **591** | **$6,802,583** | **53.46%** | **$36,625,002** |
-| 0.2000 | 90.34% | 696 | $7,191,132 | 50.81% | $36,578,018 |
-| 0.5000 | 97.29% | 1,152 | $11,565,219 | 20.88% | $34,265,175 |
-| **1.0000 (Baseline)** | **100.00%** | **1,503** | **$14,618,160** | **0.00%** | **$31,636,323** |
-
-> **Conclusion**: At $\tau^* = 0.1535$, simulated NPAs fall by **53.5%** (from $14.6M down to $6.8M), comfortably exceeding the project target of $\sim 30\%$, while generating **+$5.0M (+15.8%)** in net profit compared to the naive baseline.
-
-### LGD Sensitivity Analysis (`reports/npa_lgd_sensitivity.csv`)
-Across sensitivity scenarios with approval rate steady at 89.4%:
-- **LGD = 0.40**: Baseline NPA $9.7M $\rightarrow$ Optimal NPA $4.5M (**53.5% reduction**); Profit: $38.9M.
-- **LGD = 0.60**: Baseline NPA $14.6M $\rightarrow$ Optimal NPA $6.8M (**53.5% reduction**); Profit: $36.6M.
-- **LGD = 0.80**: Baseline NPA $19.5M $\rightarrow$ Optimal NPA $9.1M (**53.5% reduction**); Profit: $34.4M.
-
----
-
-## 🔍 Explainability & Adverse Action Reason Codes
-
-Global and local model behaviors were extracted using `shap.TreeExplainer` on the XGBoost champion:
-
-### Top Global Risk Drivers (Mean |SHAP|)
-1. `RevolvingUtilizationOfUnsecuredLines` (0.7425): Liquidity stress indicator.
-2. `TotalPastDue` (0.4858): Cumulative delinquency count across credit lines.
-3. `age` (0.2126): Life-stage default variance; higher risk in younger cohorts.
-4. `HasPastDue` (0.2082): Binary indicator isolating pristine credit files.
-5. `NumberOfOpenCreditLinesAndLoans` (0.1504): Total borrowing exposure.
-
-### Diagnostic Plots Generated (`reports/figures/`)
-- [`shap_beeswarm.png`](reports/figures/shap_beeswarm.png): Distribution of SHAP impacts across features.
-- [`shap_bar.png`](reports/figures/shap_bar.png): Global feature importance ranking.
-- [`shap_dependence_top5.png`](reports/figures/shap_dependence_top5.png): Multi-panel feature interaction curves.
-- [`reliability_curve.png`](reports/figures/reliability_curve.png): Calibration curve before vs after isotonic regression.
-- [`npa_approval_curve.png`](reports/figures/npa_approval_curve.png): NPA reduction vs approval rate trade-off.
-
----
-
-## 🛡️ Model Monitoring & Drift Governance
-
-Production data and concept drift are continuously tracked via custom PSI scans and **Evidently AI**:
-- **Monitoring Thresholds**:
-  - $\text{PSI} < 0.10$: Stable
-  - $0.10 \le \text{PSI} < 0.25$: Warning
-  - $\text{PSI} \ge 0.25$: Alert
-- **Automated Retrain Trigger Logic**: Fires if $\ge 2$ key features exhibit $\text{PSI} \ge 0.25$, or if test AUC drops by $> 0.03$, or if prediction-score $\text{PSI} \ge 0.25$.
-- **Demonstration on Simulated Macro Stress**:
-  - `NumberOfTime30-59DaysPastDueNotWorse`: $\text{PSI} = 0.5349$ (Alert)
-  - `DebtRatio`: $\text{PSI} = 0.5079$ (Alert)
-  - `age`: $\text{PSI} = 0.2925$ (Alert)
-  - `MonthlyIncome`: $\text{PSI} = 0.1789$ (Warning)
-  - Prediction Score PSI: **1.3869** (Alert) $\rightarrow$ **Retrain Trigger Fired**.
-  - Interactive report saved: [`reports/drift/evidently_drift_report.html`](reports/drift/evidently_drift_report.html).
-
----
-
-## 🚀 How to Run
-
-### Local Execution with `make`
-
-```bash
-# 1. Setup virtual environment & dependencies
-make setup
-
-# 2. Ingest, validate, split, and build features
-make data
-
-# 3. Train models with Optuna CV & calibrate
-make train
-
-# 4. Evaluate on validation set
-make evaluate
-
-# 5. Generate SHAP explanations & reason codes
-make explain
-
-# 6. Run cost-sensitive NPA simulation on test set
-make simulate
-
-# 7. Run drift simulation & Evidently reports
-make drift
-
-# 8. Run full test suite (148 tests)
-make test
-
-# 9. Benchmark API latency (target p95 < 100ms)
-make benchmark
-
-# 10. Launch FastAPI scoring server
-make serve
+```sh
+python -m pip check
+python -m ruff check src tests configs scripts
+python -m pytest -v
+python scripts/benchmark_api.py --n-requests 100
 ```
 
-### Docker Execution
+Run bootstrap with `--reports` first. Integration tests need trained files, processed rows and plots. The optional Evidently HTML check can skip on a clean install. The benchmark uses an in-process test client, so it excludes network overhead. CI builds artifacts, runs lint and tests, then builds the Docker image and checks readiness.
 
-```bash
-# Build multi-stage production container
-docker build -t loan-default-prediction:latest -f docker/Dockerfile .
+For a larger experiment, run `python -m src.bootstrap --trials 25 --reports`. The default local budget is 25 if `--trials` is omitted. To rerun individual stages in order, use the following commands.
 
-# Run containerized scoring service
-docker run -p 8000:8000 --name loan_scoring loan-default-prediction:latest
-
-# Or launch via docker-compose
-docker-compose up -d
+```sh
+python -m src.data.ingest
+python -m src.data.validate
+python -m src.data.split
+python -m src.features.build_features
+python -m src.models.train --n-optuna-trials 1
+python -m src.models.calibrate
+python -m src.models.evaluate
+python -m src.models.npa_simulation
+python -m src.explain.shap_utils
+python -m src.monitoring.simulate_drift --no-evidently
 ```
 
----
+| Location | Contents |
+| --- | --- |
+| `configs/config.yaml` | Data paths, split ratios, simulation assumptions and API policy |
+| `src/data`, `src/features` | CSV validation, exploratory analysis, splits and reusable transformers |
+| `src/models` | Estimators, calibration, metrics and policy simulation |
+| `src/explain`, `src/monitoring` | SHAP rankings and simulated drift diagnostics |
+| `src/api` | FastAPI, validation schemas, inference and web interface |
+| `models/`, `data/processed/` | Generated model artifacts and Parquet splits, excluded from Git |
+| `reports/` | Reference CSVs, SHAP note, figures and drift outputs |
+| `tests/`, `scripts/` | Unit and integration checks, latency benchmark |
+| `notebooks/` | Exploratory analysis. Install the optional kernel with `python -m pip install ".[notebook]"` |
+| `pyproject.toml` | Python version, direct package pins and optional extras |
 
-## ⚡ Real-Time Underwriting Portal & API Usage
+## Troubleshooting
 
-### 🖥️ Interactive Web Underwriting Portal (Live UI)
-Navigate directly to **`http://localhost:8000/`** in your web browser:
-- **1-Click Demo Scenarios**: Prime Borrower, Near-Prime / Borderline, Subprime / Distressed, and Thin File.
-- **Interactive Sliders**: Real-time adjustment for revolving utilization, debt ratio, income, and past-due buckets.
-- **Real-Time Underwriting Badges**: Dynamic status (`APPROVED`, `MANUAL REVIEW`, `REJECTED`), calibrated PD gauge bar relative to $\tau^* = 15.35\%$, synthetic EAD, and risk bands.
-- **Regulatory Adverse Action Disclosures**: Instant SHAP reason codes displaying top risk drivers and impact values for FCRA compliance.
+| Symptom | What to do |
+| --- | --- |
+| Missing `.joblib` or Parquet file | Run bootstrap from the repository root and wait for calibration to complete. |
+| `numpy.dtype size changed` | Create a fresh 3.11 virtual environment, install the project requirements in it and rebuild models with the same interpreter. |
+| Port already in use | Stop the other instance or use `--port 8080` locally or `APEX_PORT` in Compose. |
+| Docker cannot connect | Start Docker Desktop, select Linux containers and check `docker info`. |
+| Container fails readiness | Run `docker compose logs --tail 100 scoring-api`. Rebuild after configuration changes. |
+| Old result after retraining | Restart the local server. Docker trains independently, so rebuild its image to update its model. |
 
-Interactive OpenAPI documentation is also accessible at **`http://localhost:8000/docs`**.
+## Operating limits
 
-### 1. Health Check
-```bash
-curl -X GET http://localhost:8000/health
-```
-```json
-{
-  "status": "healthy",
-  "model_loaded": true,
-  "explainer_loaded": true,
-  "model_version": "1.0.0"
-}
-```
+The dashboard runs locally without third-party frontend assets. Successful prediction audit entries contain a request ID, timing, endpoint and counts. Keep request IDs free of personal data. The API does not provide user accounts or public access controls. Keep it on loopback. Load only trusted joblib files.
 
-### 2. Single Loan Scoring (Standard)
-```bash
-curl -X POST http://localhost:8000/predict \
-  -H "Content-Type: application/json" \
-  -d '{
-    "RevolvingUtilizationOfUnsecuredLines": 0.15,
-    "age": 42,
-    "NumberOfTime30-59DaysPastDueNotWorse": 0,
-    "DebtRatio": 0.28,
-    "MonthlyIncome": 7500.0,
-    "NumberOfOpenCreditLinesAndLoans": 9,
-    "NumberOfTimes90DaysLate": 0,
-    "NumberRealEstateLoansOrLines": 1,
-    "NumberOfTime60-89DaysPastDueNotWorse": 0,
-    "NumberOfDependents": 1
-  }'
-```
-```json
-{
-  "pd": 0.0184,
-  "risk_band": "Low",
-  "decision": "approve",
-  "reason_codes": null,
-  "model_version": "1.0.0",
-  "request_id": "7f09f58a-a437-4b13-8cf4-ef9f61b0c034"
-}
-```
-
-### 3. Single Loan Scoring with Regulatory Adverse Action Reasons (`?explain=true`)
-```bash
-curl -X POST "http://localhost:8000/predict?explain=true&top_k=3" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "RevolvingUtilizationOfUnsecuredLines": 0.95,
-    "age": 26,
-    "NumberOfTime30-59DaysPastDueNotWorse": 2,
-    "DebtRatio": 0.65,
-    "MonthlyIncome": 2800.0,
-    "NumberOfOpenCreditLinesAndLoans": 4,
-    "NumberOfTimes90DaysLate": 3,
-    "NumberRealEstateLoansOrLines": 0,
-    "NumberOfTime60-89DaysPastDueNotWorse": 1,
-    "NumberOfDependents": 2
-  }'
-```
-```json
-{
-  "pd": 0.3842,
-  "risk_band": "Very High",
-  "decision": "reject",
-  "reason_codes": [
-    {
-      "rank": 1,
-      "feature": "NumberOfTimes90DaysLate",
-      "shap_value": 0.6904,
-      "feature_value": 3.0,
-      "reason_code": "History of 90+ day late payments"
-    },
-    {
-      "rank": 2,
-      "feature": "TotalPastDue",
-      "shap_value": 0.5218,
-      "feature_value": 6.0,
-      "reason_code": "Elevated cumulative delinquency count across all borrowing facilities"
-    },
-    {
-      "rank": 3,
-      "feature": "RevolvingUtilizationOfUnsecuredLines",
-      "shap_value": 0.4412,
-      "feature_value": 0.95,
-      "reason_code": "High credit line utilization on revolving unsecured accounts"
-    }
-  ],
-  "model_version": "1.0.0",
-  "request_id": "a988d8b1-38f2-491c-b26a-12cf2eb1918a"
-}
-```
-
-### 4. Vectorized Batch Scoring
-```bash
-curl -X POST http://localhost:8000/predict/batch \
-  -H "Content-Type: application/json" \
-  -d '{
-    "applications": [
-      {
-        "RevolvingUtilizationOfUnsecuredLines": 0.08,
-        "age": 52,
-        "NumberOfTime30-59DaysPastDueNotWorse": 0,
-        "DebtRatio": 0.22,
-        "MonthlyIncome": 9200.0,
-        "NumberOfOpenCreditLinesAndLoans": 12,
-        "NumberOfTimes90DaysLate": 0,
-        "NumberRealEstateLoansOrLines": 2,
-        "NumberOfTime60-89DaysPastDueNotWorse": 0,
-        "NumberOfDependents": 1
-      },
-      {
-        "RevolvingUtilizationOfUnsecuredLines": 0.88,
-        "age": 29,
-        "NumberOfTime30-59DaysPastDueNotWorse": 1,
-        "DebtRatio": 0.52,
-        "MonthlyIncome": 3400.0,
-        "NumberOfOpenCreditLinesAndLoans": 6,
-        "NumberOfTimes90DaysLate": 2,
-        "NumberRealEstateLoansOrLines": 0,
-        "NumberOfTime60-89DaysPastDueNotWorse": 0,
-        "NumberOfDependents": 0
-      }
-    ]
-  }'
-```
-
----
-
-## ⚠️ Known Limitations
-
-1. **Synthetic Exposure at Default (EAD)**: The Kaggle GMSC dataset lacks loan amount attributes; EAD and financial savings are simulated under stated multiplier and LGD assumptions.
-2. **Cross-Sectional Data**: The dataset lacks loan performance origination timestamps, precluding vintage or roll-rate cohort analysis.
-3. **Simulated Drift**: Population drift was verified via controlled stochastic perturbations rather than multi-year historical macro shocks.
-4. **Fairness Attribute Absence**: Demographic attributes (race, gender, marital status) are absent from the dataset. While protecting applicant privacy, this prevents empirical disparate impact ratio (DIR) auditing.
-
----
-
-## 🔮 Future Work & Production Roadmap
-
-1. **Time-Based Out-of-Time (OOT) Validation**: Benchmark on time-series credit datasets (e.g. Lending Club 2012–2018) using back-testing across macroeconomic cycles.
-2. **MLflow Registry & Experiment Tracking**: Integrate remote model tracking, model artifact versioning, and transition stages (Staging $\rightarrow$ Production).
-3. **Grafana & Prometheus Live Dashboard**: Ingest [`logs/predictions.jsonl`](logs/predictions.jsonl) into Prometheus/Loki to visualize live scoring volume, p95 latency, and real-time PSI drift alerts on Grafana.
-4. **Automated Continuous Training (CT)**: Wire retrain-trigger alerts into GitHub Actions / Airflow DAGs for automated challenger pipeline retraining.
+Before any real deployment, obtain independent recent data, validate subgroup outcomes and calibration, define review and appeal procedures, establish data permissions and retention, and add authenticated access, service monitoring, versioned releases and rollback. See [remaining work](TASKS.md).

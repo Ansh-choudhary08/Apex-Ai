@@ -18,7 +18,13 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from src.api.main import PREDICTIONS_LOG_FILE, app
+from src.api import main
+from src.api.main import app
+
+
+@pytest.fixture(autouse=True)
+def audit_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "PREDICTIONS_LOG_FILE", tmp_path / "audit.jsonl")
 
 
 @pytest.fixture(scope="module")
@@ -88,7 +94,7 @@ class TestDiagnostics:
         assert response.status_code == 200
         data = response.json()
         assert "XGBoost" in data["model_name"]
-        assert data["decision_threshold"] == pytest.approx(0.1535, abs=0.01)
+        assert data["decision_threshold"] == client.app.state.config["api"]["decision_threshold"]
         assert data["features_count"] == 18
         assert "TotalPastDue" in data["engineered_features"]
 
@@ -105,7 +111,7 @@ class TestSinglePrediction:
         data = response.json()
 
         assert 0.0 <= data["pd"] <= 1.0
-        assert data["pd"] < 0.1535, f"Prime borrower PD should be low, got {data['pd']}"
+        assert data["pd"] < client.app.state.predictor.decision_threshold, f"Prime borrower PD should be low, got {data['pd']}"
         assert data["decision"] == "approve"
         assert data["risk_band"] in ("Low", "Medium")
         assert data["reason_codes"] is None
@@ -117,7 +123,7 @@ class TestSinglePrediction:
         assert response.status_code == 200
         data = response.json()
 
-        assert data["pd"] >= 0.1535, f"Subprime borrower PD should exceed cutoff, got {data['pd']}"
+        assert data["pd"] >= client.app.state.predictor.decision_threshold, f"Subprime borrower PD should exceed cutoff, got {data['pd']}"
         assert data["decision"] in ("review", "reject")
         assert data["risk_band"] in ("High", "Very High")
 
@@ -241,12 +247,29 @@ class TestAuditTrail:
         assert "X-Process-Time-Ms" in response.headers
 
         # Check log file
-        assert PREDICTIONS_LOG_FILE.is_file()
-        with open(PREDICTIONS_LOG_FILE, encoding="utf-8") as f:
+        assert main.PREDICTIONS_LOG_FILE.is_file()
+        with open(main.PREDICTIONS_LOG_FILE, encoding="utf-8") as f:
             lines = f.readlines()
         assert len(lines) > 0
         last_entry = json.loads(lines[-1])
         assert "timestamp" in last_entry
         assert "latency_ms" in last_entry
-        assert "output" in last_entry
+        assert last_entry["input"] == {"batch_size": 1}
+        assert last_entry["output"] == {"total_scored": 1}
 
+def test_decision_boundaries(client):
+    predictor = client.app.state.predictor
+    classify = predictor._determine_risk_band_and_decision
+    assert classify(predictor.decision_threshold - 0.000001) == ("Medium", "approve")
+    assert classify(predictor.decision_threshold) == ("High", "review")
+    assert classify(predictor.review_threshold) == ("Very High", "reject")
+
+
+def test_same_score_single_batch_and_missing_values(client, prime_applicant):
+    prime_applicant.pop("NumberOfDependents")
+    prime_applicant.pop("MonthlyIncome")
+    single = client.post("/predict?explain=true", json=prime_applicant).json()
+    batch = client.post("/predict/batch?explain=true", json={"applications": [prime_applicant]}).json()
+    for field in ("pd", "decision", "reason_codes", "risk_band"):
+        assert single[field] == batch["predictions"][0][field]
+    assert all(item["shap_value"] > 0 for item in single["reason_codes"])

@@ -220,3 +220,13 @@ class TestSHAPArtifacts:
         assert "RevolvingUtilizationOfUnsecuredLines" in content
         assert "TotalPastDue" in content
 
+def test_reasons_exclude_protective_and_rounded_zero_values():
+    from src.explain.shap_utils import rank_risk_factors
+
+    result = rank_risk_factors(
+        ["age", "DebtRatio", "MonthlyIncome"],
+        pd.Series([-1.0, 0.3, 0.000001]).values,
+        pd.Series([35, 0.6, 5000]).values,
+        top_k=3,
+    )
+    assert [item["feature"] for item in result] == ["DebtRatio"]

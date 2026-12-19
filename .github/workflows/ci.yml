@@ -33,9 +33,12 @@ jobs:
         run: |
           ruff check src tests configs scripts
 
+      - name: Build test artifacts
+        run: python -m src.bootstrap --trials 1 --reports
+
       - name: Run Pytest Suite
         run: |
-          pytest -v tests/
+          python -m pytest -v tests/
 
   docker-build:
     name: Docker Image Build
@@ -55,4 +58,17 @@ jobs:
           context: .
           file: docker/Dockerfile
           push: false
+          load: true
           tags: loan-default-prediction:latest
+
+      - name: Verify container readiness
+        run: |
+          docker run -d --name apex-ci loan-default-prediction:latest
+          for attempt in {1..30}; do
+            if [ "$(docker inspect -f '{{.State.Health.Status}}' apex-ci)" = healthy ]; then
+              exit 0
+            fi
+            sleep 3
+          done
+          docker logs apex-ci
+          exit 1

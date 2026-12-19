@@ -1,0 +1,2 @@
+cutoff,approval_rate,n_approved,n_rejected,n_defaults_approved,n_goods_approved,npa_usd,profit_usd,npa_per_approved,revenue_usd,npa_reduction_pct,profit_vs_baseline_pct,baseline_npa_usd,baseline_profit_usd
+0.1436,0.8827,19860,2640,612,19248,6495720.0,36586398.6,327.08,43082118.6,55.67,15.77,14651602.2,31602880.68

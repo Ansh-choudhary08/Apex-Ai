@@ -1,12 +1,12 @@
 """FastAPI application for real-time credit default prediction and explainability.
 
 Features:
-- Sub-100ms real-time scoring endpoint (`POST /predict`) with calibrated probabilities.
-- Regulatory adverse action reason codes via SHAP TreeExplainer (`?explain=true`).
+- Single-record scoring endpoint (`POST /predict`) with calibrated probabilities.
+- Positive risk contributions via SHAP TreeExplainer (`?explain=true`).
 - Vectorized batch scoring endpoint (`POST /predict/batch`).
 - Model and system health diagnostics (`GET /health`, `GET /model-info`).
 - Request ID correlation middleware (`X-Request-ID`).
-- Structured JSON logging to `logs/predictions.jsonl` for drift monitoring.
+- Structured JSON logging to `logs/predictions.jsonl` for operational diagnostics.
 """
 
 from __future__ import annotations
@@ -22,7 +22,6 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from src.api.predictor import LoanPredictor
@@ -67,25 +66,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 app = FastAPI(
     title="Loan Default Prediction & Risk Scoring API",
     description=(
-        "Production ML credit scoring service powering loan underwriting decisions, "
-        "calibrated default probability (PD) estimation, and regulatory adverse action "
-        "reason code disclosures via SHAP TreeExplainer."
+        "Educational credit scoring simulator with "
+        "calibrated default probability (PD) estimation, and feature "
+        "attributions via SHAP TreeExplainer."
     ),
     version="1.0.0",
     lifespan=lifespan,
 )
 
-# CORS middleware for cross-origin API consumers
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-
-# ---------------------------------------------------------------------------
 # Request Correlation & Audit Trail Middleware
 # ---------------------------------------------------------------------------
 
@@ -93,6 +81,8 @@ app.add_middleware(
 async def correlation_and_logging_middleware(request: Request, call_next) -> Response:
     """Assign or propagate X-Request-ID and track request latency."""
     request_id = request.headers.get("X-Request-ID", str(uuid.uuid4()))
+    if len(request_id) > 96 or not request_id.isascii() or not request_id.isprintable():
+        request_id = str(uuid.uuid4())
     request.state.request_id = request_id
 
     start_time = time.perf_counter()
@@ -111,7 +101,7 @@ def log_prediction_audit_trail(
     output_data: Any,
     latency_ms: float,
 ) -> None:
-    """Asynchronously append input payload and prediction output to JSONL log."""
+    """Append aggregate request counts and timing to JSONL log."""
     log_record = {
         "timestamp": datetime.now(UTC).isoformat(),
         "request_id": request_id,
@@ -180,7 +170,7 @@ def health_check(request: Request) -> HealthResponse:
     is_explainer_loaded = is_loaded and getattr(predictor, "explainer", None) is not None
 
     return HealthResponse(
-        status="healthy" if is_loaded else "degraded",
+        status="healthy" if is_explainer_loaded else "degraded",
         model_loaded=is_loaded,
         explainer_loaded=is_explainer_loaded,
         model_version=predictor.model_version if is_loaded else "unknown",
@@ -234,8 +224,8 @@ def predict_single(
 
     - **pd**: Calibrated probability of default in [0, 1].
     - **risk_band**: Low, Medium, High, or Very High.
-    - **decision**: `approve` (PD < optimal threshold), `review` (borderline), or `reject`.
-    - **reason_codes**: Top risk drivers formatted for FCRA/ECOA disclosures (when `?explain=true`).
+    - **decision**: `approve` (PD below the demo threshold), `review` (borderline), or `reject`.
+    - **reason_codes**: Top risk drivers in raw model log-odds (when `?explain=true`).
     """
     start_time = time.perf_counter()
     request_id = getattr(request.state, "request_id", None)
@@ -252,7 +242,7 @@ def predict_single(
         logger.error("Scoring failed for request %s: %s", request_id, exc, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Inference execution failed: {str(exc)}",
+            detail="Scoring failed.",
         ) from exc
 
     latency_ms = (time.perf_counter() - start_time) * 1000.0
@@ -261,8 +251,8 @@ def predict_single(
     log_prediction_audit_trail(
         request_id=request_id,
         endpoint="/predict",
-        input_data=application.to_raw_dict(),
-        output_data=prediction.model_dump(exclude_none=True),
+        input_data={"batch_size": 1},
+        output_data={"total_scored": 1},
         latency_ms=latency_ms,
     )
 
@@ -305,7 +295,7 @@ def predict_batch(
         logger.error("Batch scoring failed for request %s: %s", request_id, exc, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Batch inference failed: {str(exc)}",
+            detail="Batch scoring failed.",
         ) from exc
 
     latency_ms = (time.perf_counter() - start_time) * 1000.0

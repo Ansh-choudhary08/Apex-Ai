@@ -2,7 +2,7 @@
 
 This script performs two tasks that require touching the held-out test set:
 
-1.  FINAL MODEL METRICS  (first and only evaluation on the test partition)
+1.  FINAL MODEL METRICS  (test partition)
     -----------------------------------------------------------------------
     ROC-AUC, PR-AUC, KS statistic, Gini, Brier score, and Log-Loss for
     all three trained models (LR, RF, XGBoost calibrated), saved to
@@ -13,7 +13,7 @@ This script performs two tasks that require touching the held-out test set:
 2.  NPA BACK-TEST SIMULATION  (on the calibrated XGBoost champion)
     -----------------------------------------------------------------------
     Using a fully documented synthetic EAD (see assumption block below),
-    sweeps decision cutoffs 0.01–0.50, computes at each:
+    uses validation data to sweep decision cutoffs 0.01–0.50, computes at each:
       - Approval rate, NPA (= sum EAD*LGD over approved defaulters),
         revenue, expected portfolio profit, NPA reduction vs approve-all.
     Selects τ* maximising profit subject to approval_rate ≥ 65 %.
@@ -31,7 +31,7 @@ EAD:  MonthlyIncome * 3, clipped to [1 000, 50 000].
 LGD:  0.60 (base case); sensitivity over {0.40, 0.60, 0.80}.
 Margin: 12 % of EAD earned on each approved, non-defaulting loan.
 NPA:  Defined as Σ (EAD_i × LGD) for approved loans where y_i = 1.
-Baseline: approve-all policy (cutoff = 1.0).
+Baseline: approve-all policy including scores equal to 1.0.
 Interpretation: all NPA and profit figures are SIMULATED. They do not
 represent actual portfolio losses and should not be used for real
 financial decisions without actuarial validation.
@@ -195,7 +195,7 @@ def plot_npa_approval_curve(
 
     plt.title(
         "NPA Reduction & Approval Rate vs Decision Cutoff\n"
-        "(Simulated — see ASSUMPTIONS in script header)",
+        "(Validation simulation)",
         fontsize=12, fontweight="bold",
     )
     plt.tight_layout()
@@ -244,7 +244,7 @@ def plot_profit_curve(
     ax.set_ylabel("Expected Portfolio Profit (USD)", fontsize=11)
     plt.title(
         "Expected Portfolio Profit vs Decision Cutoff\n"
-        "(Simulated — EAD=clip(Income×3,1K,50K), LGD=0.60, margin=12%)",
+        "(Validation simulation)",
         fontsize=12, fontweight="bold",
     )
     plt.tight_layout()
@@ -342,10 +342,27 @@ def main() -> None:
     income_median = float(train_df[income_col].median())
     logger.info("Training-set income median = $%.0f (used for EAD imputation on test)", income_median)
 
-    # ---- Load test set (FIRST AND ONLY TIME) ----------------------------
-    logger.info("=" * 70)
-    logger.info("LOADING HELD-OUT TEST SET — this is the first and only access.")
-    logger.info("=" * 70)
+    # ---- NPA simulation (calibrated XGBoost champion) -------------------
+    cal_pipe_path = models_dir / "pipeline_calibrated_xgboost.joblib"
+    if not cal_pipe_path.is_file():
+        logger.error("Calibrated XGBoost pipeline missing at %s — cannot run NPA simulation.", cal_pipe_path)
+        sys.exit(1)
+
+    cal_pipe = joblib.load(cal_pipe_path)
+    validation = pd.read_parquet(config["data"]["val_path"])
+    features = validation.drop(columns=[target_col])
+    validation_ead = compute_ead(
+        features, income_col=income_col, ead_multiplier=ead_mult, ead_min=ead_min,
+        ead_max=ead_max, income_median_fallback=income_median,
+    )
+    sweep_df = sweep_cutoffs(
+        validation[target_col].values, cal_pipe.predict_proba(features)[:, 1], validation_ead,
+        lgd=lgd_base, interest_margin=margin, lo=sweep_lo, hi=sweep_hi, n_steps=sweep_steps,
+    )
+    sweep_df.to_csv(reports_dir / "npa_cutoff_sweep.csv", index=False)
+    optimal_cutoff, _ = select_optimal_cutoff(sweep_df, min_approval_rate=min_appr)
+
+    # Freeze the policy before reading any test outcomes.
     test_df = pd.read_parquet(config["data"]["test_path"])
     X_test  = test_df.drop(columns=[target_col])
     y_test  = test_df[target_col].values
@@ -377,7 +394,7 @@ def main() -> None:
     metrics_path = reports_dir / "final_test_metrics.csv"
     test_metrics_df.to_csv(metrics_path)
     logger.info("Final test metrics saved → %s", metrics_path)
-    print("\n=== FINAL TEST-SET METRICS (HELD-OUT — NEVER SEEN BEFORE) ===")
+    print("\n=== FINAL TEST-SET METRICS (TEST PARTITION) ===")
     print(test_metrics_df.to_string())
 
     # Check target
@@ -387,45 +404,16 @@ def main() -> None:
     else:
         logger.warning("✗ Champion test ROC-AUC=%.4f BELOW target 0.85", champion_auc)
 
-    # ---- NPA simulation (calibrated XGBoost champion) -------------------
-    cal_pipe_path = models_dir / "pipeline_calibrated_xgboost.joblib"
-    if not cal_pipe_path.is_file():
-        logger.error("Calibrated XGBoost pipeline missing at %s — cannot run NPA simulation.", cal_pipe_path)
-        sys.exit(1)
-
-    cal_pipe = joblib.load(cal_pipe_path)
     y_prob_cal = cal_pipe.predict_proba(X_test)[:, 1]
-
-    logger.info("Running cutoff sweep [%.2f, %.2f] with %d steps …", sweep_lo, sweep_hi, sweep_steps)
-    sweep_df = sweep_cutoffs(
-        y_test, y_prob_cal, ead,
-        lgd=lgd_base, interest_margin=margin,
-        lo=sweep_lo, hi=sweep_hi, n_steps=sweep_steps,
+    held_out = sweep_cutoffs(
+        y_test, y_prob_cal, ead, lgd=lgd_base, interest_margin=margin,
+        lo=optimal_cutoff, hi=optimal_cutoff, n_steps=1,
     )
-
-    # Save sweep table
-    sweep_path = reports_dir / "npa_cutoff_sweep.csv"
-    sweep_df.to_csv(sweep_path, index=False)
-    logger.info("Cutoff sweep table saved → %s", sweep_path)
-
-    # Select optimal cutoff
-    optimal_cutoff, opt_row = select_optimal_cutoff(sweep_df, min_approval_rate=min_appr)
+    held_out.to_csv(reports_dir / "npa_test_policy.csv", index=False)
+    opt_row = held_out.iloc[0]
     baseline_npa = float(opt_row["baseline_npa_usd"])
     achieved_reduction = float(opt_row["npa_reduction_pct"])
-
-    # Print summary table (key cutoffs)
-    key_cutoffs = [0.05, 0.10, 0.15, 0.20, round(optimal_cutoff, 2), 0.30, 0.40, 0.50]
-    display_rows = []
-    for kc in sorted(set(key_cutoffs)):
-        closest = sweep_df.iloc[(sweep_df["cutoff"] - kc).abs().argsort().iloc[0]]
-        display_rows.append(closest)
-    display_df = pd.DataFrame(display_rows)[
-        ["cutoff", "approval_rate", "n_approved", "n_defaults_approved",
-         "npa_usd", "npa_reduction_pct", "profit_usd"]
-    ].drop_duplicates("cutoff").reset_index(drop=True)
-
-    print("\n=== NPA SIMULATION - KEY CUTOFF SUMMARY (LGD=0.60, Margin=12%) ===")
-    print(display_df.to_string(index=False))
+    print("=== TEST SIMULATION AT VALIDATION-SELECTED CUTOFF ===")
     print(f"\n  Optimal cutoff = {optimal_cutoff:.4f}")
     print(f"  Approval rate  = {opt_row['approval_rate']*100:.1f}%")
     print(f"  NPA            = ${opt_row['npa_usd']:,.0f}  (vs approve-all baseline ${baseline_npa:,.0f})")

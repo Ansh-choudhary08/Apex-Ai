@@ -162,7 +162,7 @@ class TestSweepCutoffs:
         y_true, y_prob, ead = synthetic_loan_data
         df = sweep_cutoffs(y_true, y_prob, ead, lo=0.05, hi=0.40, n_steps=10)
         approval_rates = df["approval_rate"].values
-        assert (np.diff(approval_rates) >= -1e-6).all() or True  # generally non-decreasing but not always monotone in small synth data
+        assert (np.diff(approval_rates) >= -1e-6).all()
 
 
 # ---------------------------------------------------------------------------
@@ -268,3 +268,17 @@ class TestNPASimulationArtifacts:
         assert best_reduction >= 30.0, (
             f"Best NPA reduction {best_reduction:.1f}% does not meet 30% target"
         )
+
+def test_approve_all_includes_certain_default():
+    df = sweep_cutoffs(np.array([0, 1]), np.array([0.1, 1.0]), np.array([100, 100]), lgd=0.6)
+    assert df["baseline_npa_usd"].eq(60).all()
+    with pytest.raises(ValueError, match="minimum approval"):
+        select_optimal_cutoff(df, min_approval_rate=0.99)
+
+
+def test_one_frozen_cutoff_on_test_partition():
+    sweep = pd.read_csv("reports/npa_cutoff_sweep.csv")
+    held_out = pd.read_csv("reports/npa_test_policy.csv")
+    cutoff, _ = select_optimal_cutoff(sweep, min_approval_rate=0.65)
+    assert held_out["cutoff"].tolist() == [cutoff]
+    assert held_out.loc[0, "n_approved"] + held_out.loc[0, "n_rejected"] == 22500

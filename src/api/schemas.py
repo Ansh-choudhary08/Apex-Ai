@@ -1,8 +1,7 @@
 """Pydantic schemas for the loan default prediction API.
 
 Defines strict input validation schemas with clear field constraints,
-types, and error messaging, as well as response schemas compliant
-with banking regulations.
+types, and error messaging, as well as response schemas for the simulator.
 """
 
 from __future__ import annotations
@@ -22,6 +21,7 @@ class LoanApplication(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
         extra="forbid",
+        allow_inf_nan=False,
         json_schema_extra={
             "example": {
                 "RevolvingUtilizationOfUnsecuredLines": 0.28,
@@ -101,7 +101,7 @@ class LoanApplication(BaseModel):
         description="Number of times borrower has been 60-89 days past due (96/98 are sentinels)",
     )
     number_of_dependents: float | None = Field(
-        default=0.0,
+        default=None,
         ge=0.0,
         le=20.0,
         alias="NumberOfDependents",

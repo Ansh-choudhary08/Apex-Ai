@@ -75,3 +75,6 @@ reports/drift/*.html
 reports/drift/*.json
 reports/figures/*.png
 !reports/figures/.gitkeep
+
+logs/*.jsonl
+*.egg-info/

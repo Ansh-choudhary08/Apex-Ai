@@ -1,9 +1,8 @@
 project:
   name: "loan-default-prediction"
   version: "1.0.0"
-  description: "Production-grade ML pipeline for loan default prediction with SHAP explainability and drift monitoring"
-  author: "Senior ML Engineer"
-  environment: "production"
+  description: "ML pipeline for loan default prediction with SHAP explainability and drift monitoring"
+  environment: "demo"
 
 reproducibility:
   seed: 42
@@ -17,7 +16,6 @@ data:
   train_path: "data/processed/train.parquet"
   val_path: "data/processed/val.parquet"
   test_path: "data/processed/test.parquet"
-  full_features_path: "data/processed/features.parquet"
   split_ratios:
     train: 0.70
     val: 0.15
@@ -85,29 +83,14 @@ models:
     random_state: 42
     
   random_forest:
-    n_estimators: 250
-    max_depth: 8
-    min_samples_split: 20
-    min_samples_leaf: 10
+    n_estimators: 300
+    min_samples_leaf: 50
     class_weight: "balanced_subsample"
     random_state: 42
     n_jobs: -1
     
   xgboost:
     n_estimators: 300
-    max_depth: 5
-    learning_rate: 0.05
-    subsample: 0.8
-    colsample_bytree: 0.8
-    scale_pos_weight: 14.0  # approximate ratio of negatives to positives (93.3 / 6.7)
-    eval_metric: "auc"
-    random_state: 42
-    n_jobs: -1
-
-hyperparameter_tuning:
-  n_trials: 50
-  timeout_seconds: 1800
-  cv_folds: 5
 
 cost_evaluation:
   # =========================================================================
@@ -146,17 +129,10 @@ monitoring:
   report_output_dir: "reports/drift"
 
 api:
-  host: "0.0.0.0"
-  port: 8000
-  workers: 1
   model_path: "models/pipeline_calibrated_xgboost.joblib"
   uncalibrated_model_path: "models/pipeline_xgb.joblib"
-  log_level: "info"
-  prediction_log_path: "logs/predictions.jsonl"
   model_version: "1.0.0"
-  decision_threshold: 0.1535       # optimal cutoff from Phase 5 cost-sensitive back-test
-  review_threshold: 0.3000         # loans with PD in [0.1535, 0.30) routed to manual review
+  decision_threshold: 0.1436       # demo policy from the one-trial validation sweep
+  review_threshold: 0.3000         # loans with PD in [0.1436, 0.30) routed to manual review
   risk_bands:
     low_upper: 0.05
-    medium_upper: 0.1535
-    high_upper: 0.3000

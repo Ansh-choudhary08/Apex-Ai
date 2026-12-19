@@ -98,14 +98,14 @@ def train_random_forest(
     """
     rf_cfg = config.get("models", {}).get("random_forest", {})
     clf = RandomForestClassifier(
-        n_estimators=300,
-        min_samples_leaf=50,
+        n_estimators=rf_cfg["n_estimators"],
+        min_samples_leaf=rf_cfg["min_samples_leaf"],
         class_weight=rf_cfg.get("class_weight", "balanced_subsample"),
         max_features="sqrt",
         random_state=seed,
-        n_jobs=-1,
+        n_jobs=rf_cfg.get("n_jobs", -1),
     )
-    logger.info("Fitting Random Forest (300 trees) on %d rows …", len(X_train_t))
+    logger.info("Fitting Random Forest on %d rows …", len(X_train_t))
     clf.fit(X_train_t, y_train)
     logger.info("RF training complete.")
 
@@ -118,17 +118,19 @@ def train_random_forest(
 
 def _optuna_objective(
     trial: optuna.Trial,
-    X_train_t: np.ndarray,
+    X_train: pd.DataFrame,
+    preprocessor: Pipeline,
     y_train: np.ndarray,
     scale_pos_weight: float,
     seed: int,
 ) -> float:
     """Optuna objective: maximise mean 5-fold stratified CV ROC-AUC on
-    pre-transformed training data only.  No validation data is used here.
+    raw training data only.  No validation data is used here.
 
     Args:
         trial: Optuna trial object.
-        X_train_t: Transformed training feature matrix.
+        X_train: Raw training frame.
+        preprocessor: Cloned and fitted inside each fold.
         y_train: Binary target vector.
         scale_pos_weight: Negative-to-positive class ratio.
         seed: Random seed for reproducibility.
@@ -159,12 +161,14 @@ def _optuna_objective(
     )
 
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=seed)
-    scores = cross_val_score(clf, X_train_t, y_train, cv=cv, scoring="roc_auc", n_jobs=1)
+    model = Pipeline([("preprocessor", preprocessor), ("classifier", clf)])
+    scores = cross_val_score(model, X_train, y_train, cv=cv, scoring="roc_auc", n_jobs=1)
     return float(scores.mean())
 
 
 def tune_xgboost_optuna(
-    X_train_t: np.ndarray,
+    X_train: pd.DataFrame,
+    preprocessor: Pipeline,
     y_train: np.ndarray,
     scale_pos_weight: float,
     n_trials: int = 25,
@@ -172,11 +176,11 @@ def tune_xgboost_optuna(
 ) -> dict[str, Any]:
     """Run Optuna TPE search for XGBoost hyperparameters.
 
-    All optimisation is performed exclusively on ``X_train_t`` (training data
-    already transformed by the fitted tree preprocessor).
+    All optimisation is performed exclusively on training rows.
 
     Args:
-        X_train_t: Pre-transformed training features.
+        X_train: Raw training frame.
+        preprocessor: Cloned and fitted inside each fold.
         y_train: Binary target array.
         scale_pos_weight: Negative / positive class ratio.
         n_trials: Number of Optuna trials.
@@ -192,7 +196,7 @@ def tune_xgboost_optuna(
     sampler = optuna.samplers.TPESampler(seed=seed)
     study = optuna.create_study(direction="maximize", sampler=sampler)
     study.optimize(
-        lambda trial: _optuna_objective(trial, X_train_t, y_train, scale_pos_weight, seed),
+        lambda trial: _optuna_objective(trial, X_train, preprocessor, y_train, scale_pos_weight, seed),
         n_trials=n_trials,
         show_progress_bar=False,
     )
@@ -208,7 +212,7 @@ def tune_xgboost_optuna(
 # ---------------------------------------------------------------------------
 
 def train_xgboost(
-    X_train_t: np.ndarray,
+    X_train: pd.DataFrame,
     y_train: np.ndarray,
     X_val_t: np.ndarray,
     y_val: np.ndarray,
@@ -228,7 +232,7 @@ def train_xgboost(
         does not influence feature transformation statistics.
 
     Args:
-        X_train_t: Pre-transformed training features (numpy array).
+        X_train: Raw training frame.
         y_train: Training target array.
         X_val_t: Pre-transformed validation features (numpy array).
         y_val: Validation target array.
@@ -246,7 +250,7 @@ def train_xgboost(
 
     # Phase 1: Optuna search (train-only CV)
     best_params = tune_xgboost_optuna(
-        X_train_t, y_train, scale_pos_weight, n_trials=n_optuna_trials, seed=seed
+        X_train, tree_preprocessor, y_train, scale_pos_weight, n_trials=n_optuna_trials, seed=seed
     )
 
     # Phase 2: Retrain final model with early stopping on validation AUC
@@ -265,7 +269,7 @@ def train_xgboost(
         verbosity=0,
     )
     final_clf.fit(
-        X_train_t,
+        tree_preprocessor.transform(X_train),
         y_train,
         eval_set=[(X_val_t, y_val)],
         verbose=False,
@@ -334,8 +338,8 @@ def main() -> None:
     # ---- Train models -----------------------------------------------------
     lr_pipe = train_logistic_regression(X_train_lr, y_train, lr_preprocessor, config, seed)
     rf_pipe = train_random_forest(X_train_tree, y_train, tree_preprocessor, config, seed)
-    xgb_pipe, best_xgb_params = train_xgboost(
-        X_train_tree, y_train,
+    xgb_pipe, _ = train_xgboost(
+        X_train, y_train,
         X_val_tree, y_val,
         tree_preprocessor, config, seed,
         n_optuna_trials=args.n_optuna_trials,
@@ -345,20 +349,10 @@ def main() -> None:
     models_dir = Path(config["models"]["artifacts_dir"])
     models_dir.mkdir(parents=True, exist_ok=True)
 
-    paths = {
-        "LR": models_dir / "pipeline_lr.joblib",
-        "RF": models_dir / "pipeline_rf.joblib",
-        "XGB": models_dir / "pipeline_xgb.joblib",
-    }
-    for name, (pipe, path) in zip(paths.keys(), [(lr_pipe, paths["LR"]), (rf_pipe, paths["RF"]), (xgb_pipe, paths["XGB"])], strict=False):
+    for name, pipe in (("lr", lr_pipe), ("rf", rf_pipe), ("xgb", xgb_pipe)):
+        path = models_dir / f"pipeline_{name}.joblib"
         joblib.dump(pipe, path)
-        logger.info("%s pipeline saved → %s", name, path.resolve())
-
-    # Champion model alias
-    joblib.dump(xgb_pipe, models_dir / "champion_pipeline.joblib")
-    logger.info("Champion pipeline saved → %s", (models_dir / "champion_pipeline.joblib").resolve())
-
-    logger.info("Phase 3 training complete.  All models saved.")
+        logger.info("%s pipeline saved to %s", name, path.resolve())
 
 
 if __name__ == "__main__":
